@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "reviewedAt": "2026-11-22",
+  "reviewedAt": "2026-11-29",
   "defaultReviewCadenceDays": 14,
   "statusVocabulary": [
     "current",
@@ -70,7 +70,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "3b66db01ad2b5fb010afc5a713479e50960433865452d31a247b3319cd6e14a5",
-          "contentSha256": "23f838357e6c9cc36bb6e188b2cfa424401e80c50bfb0bce5694980f43a7de12"
+          "contentSha256": "380c6781989cf3d7035fd17735b9b658fa8ac6071acdd96ff35f48361776e9d1"
         },
         {
           "kind": "pricing",
@@ -82,7 +82,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "7ce26dc481aeeff79aa62832c71946695e0715388fbad6d0984ea953c58b0ae4",
-          "contentSha256": "c57d221db1f4c09f214d0a5524155af830382b48b80b883adb6cb7d5dcc6101f"
+          "contentSha256": "e391e14b5c923cf58e230f8feed73f222a619cf2ffc3a1439590541d66a3f827"
         },
         {
           "kind": "pricing",
@@ -94,7 +94,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22",
-          "contentSha256": "6e11fb247ee317c911c81258739cb41a4bbfba5b159f77c3c4f5df12d6791fe5"
+          "contentSha256": "905d0d3873c011e0ee78bc7530a86b1b1f9aff1842102bd7b2cd43f3a4396c8c"
         },
         {
           "kind": "pricing",
@@ -116,7 +116,7 @@
             "promotional pricing is available until November 30, 2026"
           ],
           "semanticSha256": "ea6b0bae2543e8f4d16b53940d69b576b665134026e55bb31a7a6d80cbf5ccde",
-          "contentSha256": "39d15ce194934a664327d288b761be69c88e3f0a5eb0a2065836a8d9ca61f7fa"
+          "contentSha256": "462e24ddf5790d3085b7144c5957366930d7ef17148de2ee2e25f3a9982789ee"
         }
       ]
     },
@@ -171,7 +171,7 @@
             "Priority Tier costs use a different billing model and are not included in the cost endpoint"
           ],
           "semanticSha256": "6493d65a404cdef1674b16ff053617aea2779c038a4c741bd5929d7944275f7e",
-          "contentSha256": "ed5920d59eb530e5d0c346731aa6ae54f60f3ce58bc89ca42b5a35e9d4b4f039"
+          "contentSha256": "a91694cb2a0de7d92f8d3d0930a6e2fe3d03386f2150a8958fec6672e02c22de"
         },
         {
           "kind": "contract",
@@ -185,7 +185,7 @@
             "Migrate from the Usage and Cost API"
           ],
           "semanticSha256": "637659924b54acf1e56760c2ecd45e5bf778a5003220626da40d093fbe2aaaaa",
-          "contentSha256": "49f20570a5f296f46948ad4d3ac45555fdc505397d75c0d8e1eca40b5fd0abf0"
+          "contentSha256": "76d540f1e98b07c45099f3547ef8d9443dd418266aaa57f7872a7121eef6b388"
         },
         {
           "kind": "contract-cost-report",
@@ -199,7 +199,7 @@
             "token_type"
           ],
           "semanticSha256": "73b49c18935d2b7ffe186e86902e77a3af39d8c1efbfafc70ffd96a5d6497c22",
-          "contentSha256": "909f8fd26a84b45c300b71c56108c7cb18a039b435d729c5f39818775b3f9dfd"
+          "contentSha256": "76d15d6c5e5c1ab00069a89c1f6fd1d87e5e4c8029055c8a72e9a87fb88a965e"
         },
         {
           "kind": "contract-usage-messages",
@@ -214,7 +214,7 @@
             "uncached_input_tokens"
           ],
           "semanticSha256": "59aaa3dae73a5b2a0df0c090f6dea409e7bca77116c913108963094993e15d8a",
-          "contentSha256": "7cfd2bf48f5ef917ee4c77f55a438139663b8073b7fbb42c4ab1210a951f2d8d"
+          "contentSha256": "42639b39e3e0bd2e6d5c60c7d4118969f0b4731bb7ecc707951a0c92f743c0d5"
         },
         {
           "kind": "contract-claude-code",
@@ -231,7 +231,7 @@
             "subscription_type"
           ],
           "semanticSha256": "f535511bdcc67310da83b3f4bc960ac6cf3f8cf2832cc253ae8714abe7cc704f",
-          "contentSha256": "a6a7bf1a0142422e30e7b5a058373626c8ae43a70330bff1a3b497a39334076d"
+          "contentSha256": "631078cf3066815a168582c376a26c68aec4016d6c4eda85afa23e44bd88e088"
         },
         {
           "kind": "pricing",
@@ -260,7 +260,7 @@
             "include the full 1M token context window at standard pricing"
           ],
           "semanticSha256": "b96de10a0c580631ceaa118a7bea72fe019b91ad73e26ad940227dbfd8fb5fcd",
-          "contentSha256": "a4eb0871016888c90e66ade4179327ea86301fd7a80a51a09e411e62b081723d"
+          "contentSha256": "91ccc5b22d7b52b3303ef75db4e2d2831bbb9b6d61c3be3e5f59806774a13bcc"
         }
       ]
     },
@@ -273,7 +273,7 @@
       "availability": "contract_only",
       "validationTarget": "untested",
       "apiVersion": "Claude Enterprise Analytics API current reference; under anthropic-version 2026-10-21 the per-user usage and cost reports rename actor.email to actor.email_address and the activity summaries response renames summaries to data",
-      "auth": "Analytics API key with read:analytics created by the Claude Enterprise primary owner; not interchangeable with an Admin API key",
+      "auth": "The Enterprise primary owner creates a claude.ai key with read:analytics for Enterprise Analytics and the Usage and Cost Analytics API. A Console organization Admin API key cannot call Enterprise Analytics.",
       "endpoints": [
         "GET /v1/organizations/analytics/cost_report",
         "GET /v1/organizations/analytics/user_cost_report",
@@ -284,7 +284,7 @@
       ],
       "implementedEndpoints": [],
       "pagination": "Cursors are bound to the original filters, grouping and period; changing scope requires restarting from page one",
-      "units": "Analytics cost amounts are decimal fractional cents; organization total is authoritative for reported usage credits and per-user rows are attribution only. Product metric objects are always present: an organization without that product's usage sees zero counts, never a null object, while an individual field inside an object can be null, which means the value is not available and must not be read as zero (distinct_skills_used_count in chat_metrics when user activity is filtered by project)",
+      "units": "Analytics cost amounts are decimal fractional cents. Use the organization total for reported usage credits and per-user rows for attribution. An included product block can report zero activity. Deployments without Chat and Cowork unified omit its fields. An individual null field is unavailable, including distinct_skills_used_count when chat_metrics is filtered by project.",
       "currency": "Post-discount, pre-credit USD fractional cents for reported usage credits; not the contracted Enterprise seat invoice",
       "window": "Explicit ending_at at or before data_refreshed_at; data starts January 1, 2026. Organization cost queries start within the last 365 days and span at most 31 days. When ending_at is omitted it defaults to 31 days after starting_at or the current time, whichever is earlier, and that range can run past data_refreshed_at",
       "freshnessAndRevision": "Cost/usage typically refreshes within four hours and can take up to 24 hours; engagement snapshots lag about one day. The guide permits cost/usage revisions until about seven days after calendar-month end, while endpoint references still describe about 30 days after usage. Preserve provisional status across this documentation discrepancy; data_refreshed_at does not establish finality. The four analytics cost and usage report endpoints are documented as legacy and remain supported, with the Usage and Cost Analytics API (callable with the Analytics API key) as the recommended successor",
@@ -313,10 +313,12 @@
             "customer-managed encryption keys",
             "it defaults to 31 days after starting_at or the current time, whichever is earlier",
             "see zero counts rather than a null object",
-            "Individual fields inside these objects can be null"
+            "Individual fields inside these objects can be null",
+            "it works with the Usage and Cost Analytics API",
+            "on deployments that do not offer it, its fields are left out of the response"
           ],
-          "semanticSha256": "5f2584e1efcc2a93ff97d3634524571dc694e7b0c71b6739d46eebbe456149f2",
-          "contentSha256": "8d856be9bea2e19c8078a4fc0af85ab7e519727e974d331bf0533dde63784d6c"
+          "semanticSha256": "6f9bfe581e01cf88fcbc1f994491ec6435a0dce5d3896408edd725a618b675ae",
+          "contentSha256": "f5ff25303f03bf45e06b0db401326283a896ce46c54dfc17cf47cb09b71c65cd"
         }
       ]
     },
@@ -396,7 +398,7 @@
             "$4.00 starting December 1, 2026"
           ],
           "semanticSha256": "2b99befbf3b3288e7f3e333f368222c7b031e88d9d5c33cfb2a967ecd9cecb11",
-          "contentSha256": "2fe260278ad46b5d2114b43cc72634be44495b95c11b88395016128bd8da5682"
+          "contentSha256": "49204b149959a9be5c0e5cd5308ce2427257a8194767d6f2aa5cefe15a171561"
         },
         {
           "kind": "reconciliation",
@@ -454,7 +456,7 @@
             "reconcile event-level costs"
           ],
           "semanticSha256": "233b242ccdb49fafc375cfdd958c7632f3368f1882d8af46a5d352dd7440ad97",
-          "contentSha256": "7aac9a671a12c318203ff5b3bdac3547d657a0100fff4cdc96dabf6236ef2936"
+          "contentSha256": "6707600a55f199b6d888ab2fd5d2cde616b8de50649f38e43a43777bed69de01"
         },
         {
           "kind": "pricing",
@@ -473,7 +475,7 @@
             "Opting in to regional data residency incurs a 10% uplift"
           ],
           "semanticSha256": "bc2e9bb767fd34f16b1876e811af4e644955705568d8193d38ebeb61864b0369",
-          "contentSha256": "3da2e128e4a6508a178eb147d844df3f18a2f3638a145071f8200280721120b1"
+          "contentSha256": "d2156542973c4faebdd76ef4262b997b169429890cbd55e8324d77ed33d6270a"
         }
       ]
     },
@@ -537,7 +539,7 @@
             "Included AI credits do not carry over between months"
           ],
           "semanticSha256": "14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af",
-          "contentSha256": "c01e2e93e01f2be905c1f708e563796892f35f1ff6fa44d7cd99e502cb62c16c"
+          "contentSha256": "ba7cde2ec77460ba3586b06b6516ff25c54fd9ed42fb136bd03f14ac8d641531"
         }
       ]
     }
