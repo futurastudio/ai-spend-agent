@@ -128,6 +128,32 @@ describe("local plan detection", () => {
     expect(plan!.limitSignal).toBe("extra-usage credits exhausted");
   });
 
+  it("treats Claude primaryApiKey as pay-per-token even when a stale oauthAccount remains", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ai-spend-plan-claude-apikey-"));
+    const configPath = join(dir, "claude.json");
+    const fakeKey = "sk-ant-" + "fakekeyvalue1234567890";
+    await writeFile(configPath, JSON.stringify({
+      primaryApiKey: fakeKey,
+      oauthAccount: {
+        emailAddress: "dev@example.com",
+        billingType: "stripe_subscription",
+        organizationType: "claude_max",
+        organizationRateLimitTier: "default_claude_max_20x"
+      }
+    }));
+
+    const [plan] = await detectLocalPlans({ claudeConfigPath: configPath, codexAuthPath: join(dir, "missing.json") });
+
+    expect(plan).toMatchObject({
+      agent: "claude-code",
+      provider: "anthropic",
+      billing: "api_key",
+      planLabel: "API key (pay per token)"
+    });
+    expect(plan!.planId).toBeUndefined();
+    expect(JSON.stringify(plan)).not.toContain(fakeKey);
+  });
+
   it("returns empty (never throws) when nothing is on disk", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ai-spend-plan-empty-"));
     const plans = await detectLocalPlans({
@@ -362,5 +388,19 @@ describe("agent plan facts for Workspace", () => {
     // The committed fixture holds a placeholder, never a token: read as-is it yields no Codex fact.
     expect((await readAgentPlanFacts({ now, home: dir, env: {}, claudeConfigPath: claudePlanFixture, codexAuthPath: codexPlanFixture }))
       .map(fact => fact.agent)).toEqual(["claude_code"]);
+  });
+
+  it("withholds a Claude agent_plan fact when primaryApiKey is configured alongside a stale oauthAccount", async () => {
+    const home = await mkdtemp(join(tmpdir(), "aibill-plan-facts-claude-apikey-"));
+    const fakeKey = "sk-ant-" + "fakekeyvalue1234567890";
+    await writeFile(join(home, ".claude.json"), JSON.stringify({
+      primaryApiKey: fakeKey,
+      oauthAccount: {
+        billingType: "stripe_subscription",
+        organizationType: "claude_max",
+        organizationRateLimitTier: "default_claude_max_20x"
+      }
+    }));
+    expect(await readAgentPlanFacts({ now, home, env: {} })).toEqual([]);
   });
 });
