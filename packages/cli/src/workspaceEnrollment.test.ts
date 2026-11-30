@@ -57,14 +57,14 @@ describe("explicit native repository confirmation", () => {
     expect(await previewWorkspaceEnrollmentProject(linked)).toEqual(expected);
   });
 
-  it("keeps a linked worktree's actual directory identity", async () => {
+  it("keeps a linked worktree's directoryRef while naming the main repository checkout to match workspace push", async () => {
     const f = await fixture();
     await promisify(execFile)("git", ["-C", f.repository, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "--quiet", "-m", "fixture"],
       { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
     const linked = join(f.root, "actual-worktree");
     await promisify(execFile)("git", ["-C", f.repository, "worktree", "add", "--quiet", "--detach", linked],
       { env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
-    expect(await previewWorkspaceEnrollmentProject(linked)).toEqual({ localDirectory: await realpath(linked), displayName: "actual-worktree",
+    expect(await previewWorkspaceEnrollmentProject(linked)).toEqual({ localDirectory: await realpath(linked), displayName: "actual-repository",
       directoryRef: digest(`project-working-directory\0${await realpath(linked)}`) });
   });
 

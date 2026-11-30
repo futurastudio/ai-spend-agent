@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { resolveRepositoryRoot } from "./repositoryRoot.js";
 
 export type WorkspaceEnrollmentProject = {
   directoryRef: string;
@@ -51,7 +52,21 @@ export async function previewWorkspaceEnrollmentProject(directory: string): Prom
     const localDirectory = await realpath(lines[1]!);
     const within = relative(localDirectory, current);
     if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`) || !(await stat(localDirectory)).isDirectory()) throw Error("checkout");
-    const displayName = basename(localDirectory);
+    // In a linked Git worktree, keep the worktree's own directoryRef (matching workspace push)
+    // while using the main repository's name (matching collapseRepositoryProjects).
+    let displayName = basename(localDirectory);
+    const repoRoot = resolveRepositoryRoot(localDirectory);
+    if (repoRoot && repoRoot !== localDirectory) {
+      try {
+        const resolvedRoot = await realpath(repoRoot);
+        if ((await stat(resolvedRoot)).isDirectory()) {
+          const rootName = basename(resolvedRoot);
+          if (validWorkspaceProjectName(rootName)) displayName = rootName;
+        }
+      } catch {
+        // Fall back to the worktree's own directory basename if the main checkout is unreadable.
+      }
+    }
     if (!validWorkspaceProjectName(displayName)) throw Error("name");
     return { localDirectory, displayName,
       directoryRef: `sha256_${createHash("sha256").update(`project-working-directory\0${localDirectory}`).digest("hex")}` };
