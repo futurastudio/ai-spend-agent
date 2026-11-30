@@ -6,7 +6,7 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
-## 0.9.20 (unreleased)
+## 0.9.20 (published on npm under `pairing-rc`, 2026-11-29)
 
 - **A machine connects without an administrator.** `workspace connect`, run inside
   a Git checkout, now asks you to confirm that repository and puts its name and a
@@ -104,6 +104,14 @@ published (see its section).
   2026-11-30, and its page is to be read again on 2026-12-01. Nothing the CLI
   prices or reports changes with this entry. The review is
   `docs/sources/provider-contract-review-2026-11-22.md`.
+- Re-review all nineteen registered provider documentation pages on 2026-11-29
+  for the coordinated 0.9.20 release (PR #175): pin Anthropic Enterprise
+  Analytics scoped-key claims and omitted Chat/Cowork unified fields; rates,
+  implemented endpoints and generated runtime states are unchanged.
+- **Linked Git worktrees pair under their main repository name.** Running
+  `workspace connect` inside a linked Git worktree now reports the main
+  checkout's name as `displayName` while keeping the worktree's own
+  `directoryRef`, matching `workspace push`'s project attribution.
 
 ## 0.9.19 (published on npm, 2026-11-18)
 
