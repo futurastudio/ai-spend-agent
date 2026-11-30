@@ -65,7 +65,21 @@ export async function detectLocalPlans(options: PlanDetectionOptions = {}): Prom
 
 async function detectClaudePlan(configPath: string): Promise<DetectedPlan | undefined> {
   const config = await readJsonQuietly(configPath);
-  const account = isRecord(config) && isRecord(config.oauthAccount) ? config.oauthAccount : undefined;
+  if (!isRecord(config)) return undefined;
+
+  // A stored primaryApiKey takes precedence over a stale oauthAccount so API-key
+  // Claude Code usage is not double-counted as a flat subscription seat.
+  if (stringOf(config.primaryApiKey)) {
+    return {
+      agent: "claude-code",
+      provider: "anthropic",
+      planLabel: "API key (pay per token)",
+      billing: "api_key",
+      source: configPath
+    };
+  }
+
+  const account = isRecord(config.oauthAccount) ? config.oauthAccount : undefined;
   if (!account) return undefined;
 
   const organizationType = stringOf(account.organizationType);
@@ -326,7 +340,8 @@ export async function readAgentPlanFacts(options: AgentPlanFactOptions): Promise
 
 async function readClaudePlanFact(configPath: string, observedAt: string): Promise<AgentPlanFact | undefined> {
   const config = await readJsonQuietly(configPath);
-  const account = isRecord(config) && isRecord(config.oauthAccount) ? config.oauthAccount : undefined;
+  if (!isRecord(config) || stringOf(config.primaryApiKey)) return undefined;
+  const account = isRecord(config.oauthAccount) ? config.oauthAccount : undefined;
   if (!account) return undefined;
   const organizationType = stringOf(account.organizationType);
   if (organizationType && !CLAUDE_CONSUMER_ORGANIZATION_TYPES.has(organizationType.trim().toLowerCase())) {
