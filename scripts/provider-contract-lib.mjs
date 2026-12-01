@@ -29,6 +29,9 @@ const officialHosts = new Set([
   "aistudio.google.com",
   "docs.cloud.google.com",
   "cursor.com",
+  // Cursor's Admin API and pricing docs moved here via HTTP 308 permanent
+  // redirects while retaining the same /teams/* endpoints and spend fields.
+  "docs.grok.com",
   "docs.github.com"
 ]);
 
