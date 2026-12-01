@@ -26,7 +26,7 @@
         "GET /v1/organization/costs"
       ],
       "pagination": "Cursor pagination through next_page while has_more is true; query scope must remain unchanged",
-      "units": "Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency. GPT-5.6 Sol's $4 input, $0.40 cached input and $20 output are promotional, available until November 30, 2026 (the page used to say at least through November 21); the page names no later rate, and the rates before the promotion were $5, $0.50 and $30, so dated pricing must follow",
+      "units": "Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency. GPT-5.6 Sol's promotional pricing ($4 input, $0.40 cached input, $20 output) ended after November 30, 2026; on 2026-12-01 OpenAI published $5.00 input, $0.50 cached input and $30.00 output ($10.00 / $1.00 / $45.00 above 272K), matching the dated 2026-12-01 schedule",
       "currency": "Use the Costs API currency and amount; never derive billed money from Usage API tokens",
       "window": "start_time inclusive and end_time exclusive for an explicitly reported Unix-second interval",
       "freshnessAndRevision": "Treat API results as provider-reported accrued cost/usage for the requested interval; final invoice, credits, tax, discounts and later adjustments remain separate",
@@ -64,13 +64,12 @@
           "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
           "requiredMarkers": [
             "Snapshots gpt-5.6-sol",
-            "Input $4.00 Cached input $0.40 Output $20.00",
-            "promotional pricing is available until November 30, 2026",
+            "Input $5.00 Cached input $0.50 Cache writes $6.25 Output $30.00",
             "Prompts with >272K input tokens are priced at 2x input and 1.5x output",
-            "Cache writes are billed at 1.25x the uncached input token rate"
+            "Cache writes cost 1.25× the uncached input rate for a 30-minute lifetime and 2.5× for a 12-hour lifetime"
           ],
-          "semanticSha256": "3b66db01ad2b5fb010afc5a713479e50960433865452d31a247b3319cd6e14a5",
-          "contentSha256": "3ec5e2da2731e40b7627a81906fb5ced9ac8316c601e66cb515fd8ae78055057"
+          "semanticSha256": "4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c",
+          "contentSha256": "941b8ffa8394514dc32a2f09d195e0fcf65dbb5e4e91798f7057a069d3e577bd"
         },
         {
           "kind": "pricing",
@@ -81,8 +80,8 @@
             "Prompts with >272K input tokens are priced at 2x input and 1.5x output",
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
-          "semanticSha256": "7ce26dc481aeeff79aa62832c71946695e0715388fbad6d0984ea953c58b0ae4",
-          "contentSha256": "15fa6ea747ec980e52eb864d64bb372f73c76cc7a472bf90518014f511389598"
+          "semanticSha256": "1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87",
+          "contentSha256": "f214162f3bd69db18bc5c0b54c71b2f2d90b9c9d0527b62f02c585915858f544"
         },
         {
           "kind": "pricing",
@@ -94,7 +93,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22",
-          "contentSha256": "290c9b65c3a298c428698e0bf6f3344e14599abb2a86d00400b80578e914a057"
+          "contentSha256": "78b99849f8a35562a3731926f198abac5bde5b2ae8ddc2da135f3999d80e157b"
         },
         {
           "kind": "pricing",
@@ -104,7 +103,7 @@
             "| gpt-6.2-astra | $8.00 | $40.00 | $0.40 |",
             "| gpt-6-astra | $10.00 | $50.00 | $1.00 |",
             "| gpt-6-luna | $0.10 | $0.50 | $0.01 |",
-            "| gpt-5.6-sol | $4.00 | $20.00 | $0.40 |",
+            "| gpt-5.6-sol | $5.00 | $30.00 | $0.50 |",
             "| gpt-5.5 (<272K context length) | $5.00 | $30.00 | $0.50 |",
             "| gpt-5.4-pro (<272K context length) | $30.00 | $180.00 |",
             "| gpt-5.4-mini | $0.75 | $4.50 | $0.075 |",
@@ -112,11 +111,10 @@
             "| gpt-4.1 | $2.00 | $8.00 | $0.50 |",
             "| o3-pro | $20.00 | $80.00 |",
             "Long context: >272K input tokens.",
-            "charged a 10% uplift for models released on or after March 5, 2026",
-            "promotional pricing is available until November 30, 2026"
+            "charged a 10% uplift for models released on or after March 5, 2026"
           ],
-          "semanticSha256": "ea6b0bae2543e8f4d16b53940d69b576b665134026e55bb31a7a6d80cbf5ccde",
-          "contentSha256": "92bfee3e3145036c9325c1ab4ce9bedc4c36bb45a782a79b5b15d07dd6c5a9d4"
+          "semanticSha256": "ef0c0ecd2dbdfbc08fd76892655e68c88ac485b52be759bfeb3ba30e8fc2eeb7",
+          "contentSha256": "39d00e01397b01c6df19dc4f1d9c85b2a7c100a623fb19f77d4fe7f345c4164a"
         }
       ]
     },
