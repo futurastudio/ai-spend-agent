@@ -23,7 +23,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - API/version: Current Organization API reference; endpoint paths are not date-versioned
 - Window: start_time inclusive and end_time exclusive for an explicitly reported Unix-second interval
 - Pagination/completeness: Cursor pagination through next_page while has_more is true; query scope must remain unchanged
-- Units: Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency. GPT-5.6 Sol's $4 input, $0.40 cached input and $20 output are promotional, available until November 30, 2026 (the page used to say at least through November 21); the page names no later rate, and the rates before the promotion were $5, $0.50 and $30, so dated pricing must follow
+- Units: Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency. GPT-5.6 Sol's promotional pricing ($4 input, $0.40 cached input, $20 output) ended after November 30, 2026; on 2026-12-01 OpenAI published $5.00 input, $0.50 cached input and $30.00 output ($10.00 / $1.00 / $45.00 above 272K), matching the dated 2026-12-01 schedule
 - Currency/basis: Use the Costs API currency and amount; never derive billed money from Usage API tokens
 - Freshness/revisions: Treat API results as provider-reported accrued cost/usage for the requested interval; final invoice, credits, tax, discounts and later adjustments remain separate
 - Reconciliation: OpenAI Costs export or invoice-detail export for the identical organization scope and period
@@ -39,10 +39,10 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Usage endpoints other than the connector's explicitly fetched surfaces
 - Official sources:
   - [contract](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) — alert class `financial_schema`; semantic `1ab1ee83eccaceecab948dc98550c9113497fe161a7c0b60014f80a2aba5fbee`; reviewed content `4c008c57fc0f4ba2361f62e6a45af83a20de5a052d9154c4239509af4e342a0b`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `3b66db01ad2b5fb010afc5a713479e50960433865452d31a247b3319cd6e14a5`; reviewed content `3ec5e2da2731e40b7627a81906fb5ced9ac8316c601e66cb515fd8ae78055057`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `7ce26dc481aeeff79aa62832c71946695e0715388fbad6d0984ea953c58b0ae4`; reviewed content `15fa6ea747ec980e52eb864d64bb372f73c76cc7a472bf90518014f511389598`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22`; reviewed content `290c9b65c3a298c428698e0bf6f3344e14599abb2a86d00400b80578e914a057`
-  - [pricing](https://developers.openai.com/api/docs/pricing.md) — semantic `ea6b0bae2543e8f4d16b53940d69b576b665134026e55bb31a7a6d80cbf5ccde`; reviewed content `92bfee3e3145036c9325c1ab4ce9bedc4c36bb45a782a79b5b15d07dd6c5a9d4`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c`; reviewed content `941b8ffa8394514dc32a2f09d195e0fcf65dbb5e4e91798f7057a069d3e577bd`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87`; reviewed content `f214162f3bd69db18bc5c0b54c71b2f2d90b9c9d0527b62f02c585915858f544`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22`; reviewed content `78b99849f8a35562a3731926f198abac5bde5b2ae8ddc2da135f3999d80e157b`
+  - [pricing](https://developers.openai.com/api/docs/pricing.md) — semantic `ef0c0ecd2dbdfbc08fd76892655e68c88ac485b52be759bfeb3ba30e8fc2eeb7`; reviewed content `39d00e01397b01c6df19dc4f1d9c85b2a7c100a623fb19f77d4fe7f345c4164a`
 
 ## Anthropic Platform Usage and Cost Admin API
 
