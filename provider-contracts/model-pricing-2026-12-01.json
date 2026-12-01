@@ -1,0 +1,62 @@
+{
+  "retrievedAt": "2026-12-01",
+  "fetchedAt": "2026-12-01T00:00:34Z",
+  "currency": "USD",
+  "unit": "per million tokens",
+  "basis": "Standard API-equivalent estimates for the OpenAI API, not subscription charges, provider-reported spending or invoices. No Batch, Flex, Fast, Ultrafast, regional or negotiated adjustments. Re-read on 2026-12-01T00:00:34Z across the GPT-5.6 Sol model page (HTML and Markdown), OpenAI API pricing page (HTML and Markdown), Codex pricing page (learn.chatgpt.com/docs/pricing.md), and OpenAI API changelog (Markdown). At this UTC boundary (2026-11-30 16:00 PST), OpenAI's model page and pricing page still list $4.00 input, $0.40 cached input, and $20.00 output ($8.00 / $0.80 / $30.00 above 272K input tokens) with the unchanged notice 'GPT-5.6 Sol’s promotional pricing is available until November 30, 2026.', the Codex pricing page still says 'at least through November 21, 2026', and the changelog has no post-promotion rate update. Because OpenAI has NOT yet published the rate that follows the promotion, the 2026-12-01 inferred schedule ($5.00 / $0.50 / $30.00; $10.00 / $1.00 / $45.00 above 272K) from model-pricing-2026-11-06.json stays in place with a short re-check window by 2026-12-04 once November 30 PST has closed. pageContentSha256 is the SHA-256 of raw response bytes; pageNormalizedSha256 is the SHA-256 of scripts/provider-contract-lib.mjs normalizeDocument output. Earlier evidence files are retained unchanged.",
+  "laterRatesRecheck": {
+    "by": "2026-12-04",
+    "action": "After November 30, 2026 PST closes, re-read the model page, the pricing page, the Codex pricing page, and the changelog. If OpenAI has published the rate that follows the promotion (or extended the promotion), replace the inference with it in a new evidence file that lists gpt-5.6-sol and carries no laterRatesRecheck (and update modelPricing.ts + tests + cli-price-table.json if the published rate differs from $5/$30/$0.50). If OpenAI still has not published, record that in a new evidence file that lists gpt-5.6-sol and carries a new laterRatesRecheck date."
+  },
+  "sources": [
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md",
+    "https://developers.openai.com/api/docs/pricing",
+    "https://developers.openai.com/api/docs/pricing.md",
+    "https://learn.chatgpt.com/docs/pricing.md",
+    "https://developers.openai.com/api/docs/changelog.md"
+  ],
+  "pageContentSha256": {
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol": "c2c2268e83e86a315b4d49c2329eb78778e81084da44707de492313e011ad26a",
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md": "c0c7f9a635a572335cfe0ba4ea9b920d9b3d2b40aa1ba9f31f3adff203834637",
+    "https://developers.openai.com/api/docs/pricing": "e67a241c02ac7f523cd95f2cb3ce1d82d52a4a2e01b76d1e31098d7bbf7e23c4",
+    "https://developers.openai.com/api/docs/pricing.md": "6ebbb366b72d25dbe6e77bd24ad09e5063f4872589b81b5a77b1b172d68da8d7",
+    "https://learn.chatgpt.com/docs/pricing.md": "edc2e93d156ebd01ef8c3ad59fcc3fc1001e5235df7cd9d8a43ab70f746c74b5",
+    "https://developers.openai.com/api/docs/changelog.md": "76707efdfa3ee7832e39804aac862cb473e33216edc616383ecdcf2e6ccc45e2"
+  },
+  "pageNormalizedSha256": {
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol": "3ec5e2da2731e40b7627a81906fb5ced9ac8316c601e66cb515fd8ae78055057",
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md": "dc046dc2e6737658dcfe9e4221adf0d9f66e60c5d54e3f1ca4407ea3e1aeaf14",
+    "https://developers.openai.com/api/docs/pricing": "4e654c07c8a8644f7120bb213d651f400e04281508632f27276634cfb4738c7a",
+    "https://developers.openai.com/api/docs/pricing.md": "462e24ddf5790d3085b7144c5957366930d7ef17148de2ee2e25f3a9982789ee",
+    "https://learn.chatgpt.com/docs/pricing.md": "5edc468cde2ce35d25278aa0bdb5e3aff0b05ce481b9d31bcdb27843adde2bff",
+    "https://developers.openai.com/api/docs/changelog.md": "f7ca8f529e8b4f84c73f5654487d8a29096794df27385d101a1f39c9d239d931"
+  },
+  "models": [
+    {
+      "id": "gpt-5.6-sol",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+      "quote": "| gpt-5.6-sol | $4.00 | $20.00 | $0.40 | $5.00 | $10.00 | $8.00 | $30.00 | $0.80 | $10.00 | $20.00 |",
+      "modelPageQuote": "GPT-5.6 Sol costs $4 per million input tokens and $20 per million output tokens, a 20% reduction in input pricing and a 33% reduction in output pricing. GPT-5.6 Sol’s promotional pricing is available until November 30, 2026.",
+      "input": 4,
+      "output": 20,
+      "cacheRead": 0.4,
+      "abovePromptTokens": 272000,
+      "aboveInput": 8,
+      "aboveOutput": 30,
+      "aboveCacheRead": 0.8,
+      "scheduledRates": [
+        {
+          "from": "2026-12-01",
+          "input": 5,
+          "output": 30,
+          "cacheRead": 0.5,
+          "abovePromptTokens": 272000,
+          "aboveInput": 10,
+          "aboveOutput": 45,
+          "aboveCacheRead": 1
+        }
+      ]
+    }
+  ]
+}
