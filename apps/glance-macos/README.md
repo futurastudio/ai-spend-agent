@@ -17,7 +17,7 @@ been tested.
 Requirements:
 
 - macOS 14 or newer
-- Swift/Xcode command-line tools
+- Swift 6.1 or newer (Xcode 16.3+ or updated Xcode Command Line Tools 16.3+ with the macOS 14+ SDK)
 - Node 22 and a built local checkout of this public repository
 - Apple silicon for the current local build (the public artifact should be
   built as a universal app)
@@ -26,12 +26,17 @@ Clone the repository wherever you keep development projects, then build the
 shared engine and app from the checkout root:
 
 ```bash
-git clone https://github.com/futurastudio/ai-spend-agent.git
+git clone --depth 1 https://github.com/futurastudio/ai-spend-agent.git
 cd ai-spend-agent
 npm ci
 npm run build --workspace ai-spend-agent
 ./apps/glance-macos/scripts/build-app.sh
 ```
+
+Verify your toolchain first with `swift --version` (Swift 6.1+ is required;
+older Command Line Tools fail with a `PlatformPath` error). You can smoke-test
+the local CLI data contract on its own with
+`node packages/cli/dist/index.js glance --since-days 30`.
 
 The unsigned local app is written to:
 
@@ -112,8 +117,8 @@ from aibill's canonical matched-session evaluator; Glance never recalculates
 them. A measured result names the quality evidence explicitly (including
 `quality user-declared`), and stale or failed refreshes suppress the old
 percentage. The status line is not clickable and never changes what the Copy
-action places on the clipboard. This read-only projection ships in npm latest
-(`v0.9.1`) and is not an instruction to make a change.
+action places on the clipboard. This read-only projection has shipped in npm
+since `v0.9.1` and is not an instruction to make a change.
 
 The token line is intentionally narrower than a financial claim. It represents
 only a calculated change in total tokens across matched completed Claude
