@@ -371,7 +371,7 @@ describe("scheduled upload authority", () => {
       const result = await runCli(["workspace", "connect", "synthetic-response"], { homeDirectory: home, interactive: true, workspaceNow: now,
         consentRead: async (prompt, wait) => { prompts.push(prompt); waits.push(wait); return responses.shift(); }, workspaceLoadCalls: load, workspaceTransport: transport });
       expect(result.exitCode).toBe(0);
-      expect(prompts[0]).toContain("last 30 closed UTC days");
+      expect(prompts[0]).toContain("this month and last month's closed UTC days");
       expect(prompts[0]).toContain("Answer yes only after the browser shows sharing is on");
       expect(waits[0]).toBe(600_000);
       expect(load).toHaveBeenCalledTimes(answers[0] === "y" ? 1 : 0);
