@@ -245,10 +245,8 @@ that half lives in Tilden Workspace.
 ## Optional Workspace connection
 
 The CLI includes an optional client for an existing invited Workspace.
-Confirming the repository in `workspace connect`, described below, ships in 0.9.20
-(staged on `pairing-rc` pending coordinated Workspace pairing verification; see the
-[changelog](CHANGELOG.md)).
-Hosted provider collection and Workspace rollout are separate from this CLI release.
+Hosted provider collection and Workspace rollout are separate from this CLI release;
+see the [changelog](CHANGELOG.md).
 
 To connect, run `npx aibill@latest workspace connect`. Inside a Git checkout it asks you
 to confirm that repository, so a Workspace with self-service machine setup can prepare
