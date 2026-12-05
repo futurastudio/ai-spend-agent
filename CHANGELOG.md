@@ -6,6 +6,20 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
+## 0.9.21 (2026-12-04)
+
+- **Promotes self-serve machine pairing (`0.9.20`) and prior-month lookback to `latest`.**
+  - `workspace push` widens its initial lookback window to the start of the previous calendar
+    month (clamped to the machine grant's `collectionNotBefore`), so newly paired machines
+    cover the full prior closed month on day one alongside Workspace's 62-day lookback window
+    (PR #196).
+  - Guards Claude plan detection and `agent_plan` facts against stale `oauthAccount` metadata
+    when `primaryApiKey` is set (PR #177).
+  - Fixes linked Git worktree `displayName` derivation during `workspace connect` (PR #176).
+  - Records final confirmed 2026-12-01 OpenAI `gpt-5.6-sol` post-promo rates (`$5/$30/$0.50`)
+    and refreshes pinned provider contract sources (PRs #187, #188, #189).
+  - Documents Glance macOS app build prerequisites (Swift 6.1+ / macOS 14+ SDK, PR #193).
+
 ## 0.9.20 (published on npm under `pairing-rc`, 2026-11-29)
 
 - **A machine connects without an administrator.** `workspace connect`, run inside
