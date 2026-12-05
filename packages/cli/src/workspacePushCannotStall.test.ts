@@ -9,7 +9,7 @@ import { readAgentPlanFacts, type LocalAgentCall } from "@agent-finops/core";
 import { runCli } from "./index.js";
 import { workspaceClock } from "./lib/clock.js";
 import {
-  aggregateWorkspaceFacts, buildWorkspaceEnvelope, isWorkspaceAgentPlanFact, isWorkspaceSessionFact, prepareWorkspacePlanFacts, prepareWorkspacePush, workspaceCanonicalJson, workspaceDomainHash, workspaceFactContentHash, workspaceFactKey, WorkspaceStateLocked, WORKSPACE_ORIGIN,
+  aggregateWorkspaceFacts, buildWorkspaceEnvelope, isWorkspaceAgentPlanFact, isWorkspaceSessionFact, prepareWorkspacePlanFacts, prepareWorkspacePush, workspaceCanonicalJson, workspaceDomainHash, workspaceFactContentHash, workspaceFactKey, workspacePushDayClearsAt, workspacePushWindowStart, WorkspaceStateLocked, WORKSPACE_ORIGIN,
   type WorkspaceDevice, type WorkspaceEnvelope, type WorkspaceFact, type WorkspaceState, type WorkspaceTransport, type WorkspaceTransportResult
 } from "./workspaceConnect.js";
 
@@ -150,7 +150,7 @@ const MACHINE_REFUSED = `Workspace answered 403: it will not take a push from th
 const SHARING_NOT_ON = ["Workspace did not take this push (it answered 403) and has never accepted one from this machine: sharing consent is not finished for it in the browser.",
   "Nothing was stored, so this machine dropped the batch instead of retaining it. Nothing blocks the next push or daily sync.",
   `Open ${WORKSPACE_ORIGIN}/settings/machines, finish the all-repository sharing consent for this machine, then run: npx aibill@latest workspace push. If it shows this machine disconnected or expired instead, run npx aibill@latest workspace disconnect, then npx aibill@latest workspace connect.`];
-const windowLine = (start: string) => `What it held for days before ${start} has left the 30-day window a push reads and stays out of Workspace.`;
+const windowLine = (start: string) => `What it held for days before ${start} has left the current and previous month window a push reads and stays out of Workspace.`;
 const REBUILD_THE_REST = "Run npx aibill@latest workspace push to rebuild the rest of its session facts into a new batch, with a new preview; nothing goes without your yes.";
 const ANYTHING_NEWER = "Run npx aibill@latest workspace push to send anything newer, with a new preview; nothing goes without your yes.";
 const endedLine = (end: string) => `This machine's Workspace connection ended at ${end}, so no session facts were read or sent.`;
@@ -1057,7 +1057,7 @@ describe("a heavy machine", { timeout: 90_000 }, () => {
     expect(lines(run.stderr)).toEqual([
       "No facts were replaced or sent: a local fact holds more session identities than one fact can carry, and a fact cannot be split.",
       "Over the bound of 1024: 2026-09-18 (1025).",
-      "Pushes stop here until those days leave the 30-day window a push reads, on 2026-10-19 at the latest. Share these counts for help. Do not delete logs or reconnect this machine."]);
+      "Pushes stop here until those days leave the current and previous month window a push reads, on 2026-11-01 at the latest. Share these counts for help. Do not delete logs or reconnect this machine."]);
     expect(await m.raw()).toBe(before);
   });
 
@@ -1065,10 +1065,12 @@ describe("a heavy machine", { timeout: 90_000 }, () => {
     const m = await machine();
     const run = await m.push([...swarm(1030, "2026-09-10"), ...swarm(1026, "2026-09-18"), { ...call, timestamp: "2026-09-12T10:00:00.000Z", startedAt: "2026-09-12T10:00:00.000Z" }]);
     expect(lines(run.stderr)[1]).toBe("Over the bound of 1024: 2026-09-10 (1030), 2026-09-18 (1026).");
-    expect(lines(run.stderr)[2]).toContain("on 2026-10-19 at the latest");
-    const window = (at: string) => workspaceClock.daysBefore(at, 30).slice(0, 10);
-    expect(window("2026-10-18T23:59:59.000Z")).toBe("2026-09-18");
-    expect(window("2026-10-19T00:00:00.000Z")).toBe("2026-09-19");
+    expect(lines(run.stderr)[2]).toContain("on 2026-11-01 at the latest");
+    expect(workspacePushWindowStart("2026-10-31T23:59:59.000Z").slice(0, 10)).toBe("2026-09-01");
+    expect(workspacePushWindowStart("2026-11-01T00:00:00.000Z").slice(0, 10)).toBe("2026-10-01");
+    // A newer grant clamps forward so no out-of-grant days are scanned.
+    expect(workspacePushWindowStart("2026-10-20T12:00:00.000Z", { collectionNotBefore: "2026-09-20T00:00:00.000Z" })).toBe("2026-09-20T00:00:00.000Z");
+    expect(workspacePushDayClearsAt("2026-09-18")).toBe("2026-11-01");
   });
 
   it.each([
@@ -1085,7 +1087,7 @@ describe("a heavy machine", { timeout: 90_000 }, () => {
       "No facts were replaced or sent: some local calls lack a usable day or identity, and a daily fact built without them would undercount its day. Absence is not zero usage.",
       "Excluded calls (counts, without paths or transcript contents):",
       `${code}: 2`,
-      "Pushes stop here until those calls leave the 30-day window a push reads. Share these counts for help. Do not delete logs or reconnect this machine."]);
+      "Pushes stop here until those calls leave the current and previous month window a push reads. Share these counts for help. Do not delete logs or reconnect this machine."]);
     expect(await m.raw()).toBe(before);
   });
 
@@ -1117,8 +1119,8 @@ describe("a heavy machine", { timeout: 90_000 }, () => {
 });
 
 describe("the days a dropped batch cannot get back", () => {
-  // A batch signed 12 minutes before this moment; a push at this moment reads back to 2026-09-05.
-  const moment = "2026-10-05T12:00:00.000Z", signed = "2026-10-05T11:48:00.000Z", start = "2026-09-05";
+  // A batch signed 12 minutes before this moment; a push in November reads back to 2026-10-01 (start of previous calendar month).
+  const moment = "2026-11-05T12:00:00.000Z", signed = "2026-11-05T11:48:00.000Z", start = "2026-10-01";
   const resend = async (days: string[], kind: "uncertain" | "refused", refusal: "expired" | null, calls: LocalAgentCall[] = []) => {
     const m = await machine();
     await m.hold(kind, refusal, signed, days);
@@ -1127,7 +1129,7 @@ describe("the days a dropped batch cannot get back", () => {
   };
 
   it("some of them: the line names where the window starts, and the rebuild promises only the rest", async () => {
-    const { m, run } = await resend(["2026-09-02", "2026-09-18"], "uncertain", null);
+    const { m, run } = await resend(["2026-09-02", "2026-10-18"], "uncertain", null);
     expect(run.exitCode).toBe(1);
     expect(lines(run.stderr)).toEqual([`Workspace refused this batch because it was signed at ${signed}, more than 10 minutes ago. ${NOT_STORED}`, windowLine(start), REBUILD_THE_REST]);
     expect((await m.read()).pending).toBeNull();
@@ -1169,19 +1171,19 @@ describe("the days a dropped batch cannot get back", () => {
   });
 
   it("a day the window still reads, even on its first day, keeps the plain line", async () => {
-    const { run } = await resend([start, "2026-09-18"], "uncertain", null);
+    const { run } = await resend([start, "2026-10-18"], "uncertain", null);
     expect(lines(run.stderr)).toEqual(lateLines(signed));
   });
 
   it("the day before the window's first day does not", async () => {
-    const { run } = await resend(["2026-09-04", start], "uncertain", null);
+    const { run } = await resend(["2026-09-30", start], "uncertain", null);
     expect(lines(run.stderr)).toEqual([`Workspace refused this batch because it was signed at ${signed}, more than 10 minutes ago. ${NOT_STORED}`, windowLine(start), REBUILD_THE_REST]);
   });
 
   it("the clock line and the window line can both be true", async () => {
     const m = await machine();
-    const signedNow = "2026-10-05T11:59:00.000Z";
-    await m.hold("uncertain", null, signedNow, ["2026-09-02", "2026-09-18"]);
+    const signedNow = "2026-11-05T11:59:00.000Z";
+    await m.hold("uncertain", null, signedNow, ["2026-09-02", "2026-10-18"]);
     m.server.script = [{ refuse: "expired" }];
     const run = await m.push([], { at: moment, load: unexpectedRead });
     expect(lines(run.stderr)).toEqual([`Workspace refused this batch as out of date, though this machine signed it under 10 minutes ago, at ${signedNow} by its clock. ${NOT_STORED}`, CLOCK_OFF, windowLine(start), REBUILD_THE_REST]);
@@ -1189,8 +1191,8 @@ describe("the days a dropped batch cannot get back", () => {
 
   it("a batch an earlier CLI held: the preview says what is gone before it says what is new", async () => {
     const m = await machine();
-    await m.hold("refused", "expired", signed, ["2026-09-02", "2026-09-18"]);
-    const late = { ...call, timestamp: "2026-09-18T10:00:00.000Z", startedAt: "2026-09-18T10:00:00.000Z" };
+    await m.hold("refused", "expired", signed, ["2026-09-02", "2026-10-18"]);
+    const late = { ...call, timestamp: "2026-10-18T10:00:00.000Z", startedAt: "2026-10-18T10:00:00.000Z" };
     const run = await m.push([late], { at: moment, answers: ["n"] });
     expect(lines(run.messages[0]!).slice(0, 4)).toEqual([HELD_DROPPED, windowLine(start), "This is a new batch:", "Exact outgoing local facts (no prompts, paths, session IDs, or amounts):"]);
   });
@@ -1204,8 +1206,8 @@ describe("the days a dropped batch cannot get back", () => {
   });
 
   it("a batch an earlier CLI held, all inside the window: no line about the window", async () => {
-    const { run } = await resend(["2026-09-18"], "refused", "expired", [call]);
-    expect(run.messages[0]).not.toContain("30-day window");
+    const { run } = await resend(["2026-10-18"], "refused", "expired", [{ ...call, timestamp: "2026-10-18T10:00:00.000Z", startedAt: "2026-10-18T10:00:00.000Z" }]);
+    expect(run.messages[0]).not.toContain("current and previous month window");
     expect(lines(run.messages[0]!).slice(0, 2)).toEqual([HELD_DROPPED, "This is a new batch:"]);
   });
 });

@@ -2,6 +2,7 @@
 import {
   beginWorkspaceEnrollment, finishWorkspaceEnrollment, workspaceStatus, workspaceScheduleBinding, prepareWorkspacePush, prepareWorkspacePlanFacts,
   sendWorkspacePending, disconnectWorkspace, WORKSPACE_BATCH_MAX_AGE_MS, WORKSPACE_ORIGIN, WORKSPACE_PLAN_REFRESH_DAYS, workspaceCanonicalJson, workspaceLockBlocks,
+  workspacePushWindowStart, workspacePushDayClearsAt,
   WorkspaceCallsExcluded, WorkspaceEnrollmentRefusal, WorkspaceFactsOverSessionBound, WorkspaceStateFromNewerCli, WorkspaceStateLocked,
   type WorkspaceAcceptedPlans, type WorkspaceAggregate, type WorkspaceEnvelope, type WorkspaceFact, type WorkspaceTransport, type WorkspaceExchangeTransport, type WorkspaceDisconnectTransport, type WorkspaceUnreportedPlan,
 } from "./workspaceConnect.js";
@@ -1811,7 +1812,7 @@ const workspaceRestartCommand = (schemaVersion: "1" | "2") => `npx aibill@latest
  */
 function workspaceDailyConsentLines(includePlanTier: boolean): string[] {
   return ["Enable daily uploads without a per-batch prompt for this machine connection?",
-    "Each run reads the last 30 closed UTC days across all repositories and sends one bounded batch of supported local facts. Each fact carries a UTC day, the agent (Claude Code or Codex), the model, the project name, a hashed folder reference, hashed session identities, a session count and token counts; never prompts, full paths, raw session IDs or costs.",
+    "Each run reads closed UTC days from this month and last month (within this machine's grant) across all repositories and sends one bounded batch of supported local facts. Each fact carries a UTC day, the agent (Claude Code or Codex), the model, the project name, a hashed folder reference, hashed session identities, a session count and token counts; never prompts, full paths, raw session IDs or costs.",
     includePlanTier ? "Subscription-tier facts are included only after Workspace announces support; no account token or email is sent." : "Subscription-tier facts are excluded from this schedule.",
     "A private copy of this installed CLI and a 09:17 local-time job will be kept on this machine. A run whose answer is lost sends that same batch again on the next run; a batch Workspace refuses waits for a terminal; and if Workspace refuses this machine, daily sync turns itself off. Run setup again after CLI or Node updates.",
     "Remove anytime: npx aibill@latest workspace push --schedule none. Enable daily sync? [y/N] "];
@@ -1914,7 +1915,7 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       // So the offer is a gate: it says what is left, waits long enough for it, and a yes means the browser step is done.
       if (!await consent([`Paired. One step is left before Workspace can take a push: open ${WORKSPACE_ORIGIN}/settings/machines and finish the all-repository sharing consent for this machine.`,
         "Answer yes only after the browser shows sharing is on; until then Workspace refuses every push. This question waits 10 minutes.",
-        "A yes reads eligible local facts from the last 30 closed UTC days and shows them exactly. Nothing is sent until you approve that preview.",
+        "A yes reads eligible local facts from this month and last month's closed UTC days (within this machine's grant) and shows them exactly. Nothing is sent until you approve that preview.",
         "Sharing is on in the browser, preview the first push now? [y/N] "].join("\n"), WORKSPACE_FIRST_PUSH_WAIT_MS))
         return ok("Paired. No session facts were read or sent. Once sharing is on in the browser, run npx aibill@latest workspace push.");
       const first = await workspaceCommand({ ...args, workspaceAction: "push", workspaceCode: undefined, workspaceAfterConnect: true }, runtime);
@@ -1973,7 +1974,7 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     // Before the logs are read: a scan can take a while, and this answer would wait at the end of it.
     if (await workspaceLockBlocks(runtime.homeDirectory)) throw new WorkspaceStateLocked();
     const loaded = retainedBatch ? undefined : runtime.workspaceLoadCalls ? await runtime.workspaceLoadCalls()
-      : await loadLocalAgentFinancialUsage({ workspaceDailyFacts: true, sinceIso: workspaceClock.daysBefore(now, 30),
+      : await loadLocalAgentFinancialUsage({ workspaceDailyFacts: true, sinceIso: workspacePushWindowStart(now, status),
         untilIso: `${now.slice(0, 10)}T00:00:00.000Z` });
     const representedUnknowns = loaded?.diagnostics.filter(item => item.code === "unsupported_token_shape"
       && item.workspaceFactCoverage === "unknown_tokens").reduce((count, item) => count + item.count, 0) ?? 0;
@@ -2058,10 +2059,10 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     const heldExpiredDropped = "A retained batch Workspace had refused as out of date was dropped. Workspace did not store it, so nothing was counted.";
     const clockOff = "This machine's clock looks ahead of Workspace's, or more than 10 minutes behind it: check it.";
     const signedUnder10Minutes = (signedAt: string, at: string) => Date.parse(at) - Date.parse(signedAt) < WORKSPACE_BATCH_MAX_AGE_MS;
-    /** A push reads these 30 days and no earlier, so a day a dropped batch held from before them cannot be rebuilt. */
+    /** A push reads this month and last month's closed days (within the grant) and no earlier, so a day a dropped batch held from before them cannot be rebuilt. */
     const daysPastWindow = (days: readonly string[], at: string) => {
-      const start = workspaceClock.daysBefore(at, 30).slice(0, 10);
-      return { past: days.filter(day => day < start).length, line: `What it held for days before ${start} has left the 30-day window a push reads and stays out of Workspace.` };
+      const start = workspacePushWindowStart(at, status).slice(0, 10);
+      return { past: days.filter(day => day < start).length, line: `What it held for days before ${start} has left the current and previous month window a push reads and stays out of Workspace.` };
     };
     const heldDroppedLines = (at: string) => {
       const { past, line } = daysPastWindow(status.pending?.sessionFactDays ?? [], at);
@@ -2240,16 +2241,16 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     // Both of these stop a push before any batch exists, and the pairing file is untouched. Days and counts only: nothing here can name a path or a session.
     const shareCounts = "Share these counts for help. Do not delete logs or reconnect this machine.";
     if (error instanceof WorkspaceFactsOverSessionBound) {
-      // A push on day D+30 still reads day D, so D has left the window on D+31.
-      const clears = new Date(Date.parse(`${error.facts.at(-1)!.day}T00:00:00.000Z`) + 31 * 86400000).toISOString().slice(0, 10);
+      // A push reads through the start of the previous calendar month, so day D leaves the window on the 1st of month(D)+2.
+      const clears = workspacePushDayClearsAt(error.facts.at(-1)!.day);
       return fail(["No facts were replaced or sent: a local fact holds more session identities than one fact can carry, and a fact cannot be split.",
         `Over the bound of ${error.bound}: ${error.facts.map(fact => `${fact.day} (${fact.sessions})`).join(", ")}.`,
-        `Pushes stop here until those days leave the 30-day window a push reads, on ${clears} at the latest. ${shareCounts}`].join("\n"));
+        `Pushes stop here until those days leave the current and previous month window a push reads, on ${clears} at the latest. ${shareCounts}`].join("\n"));
     }
     if (error instanceof WorkspaceCallsExcluded) return fail(["No facts were replaced or sent: some local calls lack a usable day or identity, and a daily fact built without them would undercount its day. Absence is not zero usage.",
       "Excluded calls (counts, without paths or transcript contents):",
       ...Object.entries(error.byReason).map(([reason, count]) => `${reason}: ${count}`),
-      `Pushes stop here until those calls leave the 30-day window a push reads. ${shareCounts}`].join("\n"));
+      `Pushes stop here until those calls leave the current and previous month window a push reads. ${shareCounts}`].join("\n"));
     if (error instanceof WorkspaceEnrollmentRefusal) return fail(error.reason === "connected"
       ? "This machine is already connected. Disconnect it before starting another connection request."
       : `The earlier exchange outcome is unknown. Local keys remain. Do not restart or replay; reconcile this machine at ${WORKSPACE_ORIGIN}/settings/machines.`);

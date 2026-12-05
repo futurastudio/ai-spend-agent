@@ -718,10 +718,27 @@ export type WorkspaceStatus = { state: "not_connected" } | {
   /** "1" is the administrator-prepared kind: only `connect --prepared --restart` replaces it with a request of the same kind. */
   schemaVersion: WorkspaceEnrollmentRequest["schemaVersion"];
 } | {
-  state: "connected"; origin: string; expiresAt: string; lastAcceptedAt: string | null; acknowledgedFacts: number;
+  state: "connected"; origin: string; collectionNotBefore: string; authorityStartsAt: string; expiresAt: string; lastAcceptedAt: string | null; acknowledgedFacts: number;
   disconnect: "uncertain" | "revoked" | null; capabilities: WorkspaceCapabilities; agentPlansAccepted: WorkspaceAcceptedPlans;
   pending: null | { state: WorkspacePending["state"]; factCount: number; generatedAt: string; refusal: WorkspacePending["refusal"]; sessionFactDays: string[] };
 };
+/**
+ * Start of the UTC lookback window a workspace push reads: the first day of the previous
+ * UTC calendar month (up to 62 days), clamped forward to the grant's authorized start when
+ * that start is more recent so a push never scans days the grant cannot accept.
+ */
+export function workspacePushWindowStart(nowIso: string, grant?: { collectionNotBefore?: string; authorityStartsAt?: string }): string {
+  const date = new Date(nowIso);
+  const priorMonthStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1)).toISOString();
+  const bounds = [priorMonthStart, grant?.collectionNotBefore, grant?.authorityStartsAt]
+    .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)));
+  return bounds.reduce((latest, candidate) => Date.parse(candidate) > Date.parse(latest) ? candidate : latest);
+}
+/** First UTC date (`YYYY-MM-DD`) on which `day` has left the current-and-previous-month push window. */
+export function workspacePushDayClearsAt(day: string): string {
+  const [year, month] = day.split("-").map(Number);
+  return new Date(Date.UTC(year!, month! + 1, 1)).toISOString().slice(0, 10);
+}
 function sessionFactDays(envelope: WorkspaceEnvelope): string[] {
   return [...new Set(envelope.facts.filter(isWorkspaceSessionFact).map(fact => fact.day))].sort();
 }
@@ -743,7 +760,8 @@ export async function workspaceStatus(home = homedir()): Promise<WorkspaceStatus
       schemaVersion: enrollment.request.schemaVersion }
       : { state: "not_connected" };
   }
-  return { state: "connected", origin: state.device.origin, expiresAt: state.device.expiresAt, lastAcceptedAt: state.lastAcceptedAt,
+  return { state: "connected", origin: state.device.origin, collectionNotBefore: state.device.collectionNotBefore,
+    authorityStartsAt: state.device.authorityStartsAt, expiresAt: state.device.expiresAt, lastAcceptedAt: state.lastAcceptedAt,
     acknowledgedFacts: Object.keys(state.facts).length, disconnect: state.disconnect?.state ?? null,
     capabilities: state.capabilities ?? { agentPlanFacts: false }, agentPlansAccepted: state.agentPlansAccepted ?? {},
     pending: state.pending ? { state: state.pending.state,
