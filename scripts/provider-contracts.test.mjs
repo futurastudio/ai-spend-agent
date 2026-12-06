@@ -136,7 +136,7 @@ test("financial-schema markers catch one added OpenAI Costs result field", async
     "<p>input_tokens: integer, including cached and cache-write tokens.</p>",
     "<p>output_tokens: integer, across text, audio, and image outputs.</p>",
     // The connector reads these fields, so each one is a reviewed claim.
-    "<p>api_source: optional string or null. input_cache_write_12h_tokens: optional integer. input_cache_write_30m_tokens: optional integer or null.</p>",
+    "<p>api_source: optional string or null. completion_window: optional string or null. input_cache_write_12h_tokens: optional integer. input_cache_write_30m_tokens: optional integer or null.</p>",
     padding,
     `<h4>OrganizationCostsResult { ${fields.slice(0, 3).join(", ")}, ${fields.length - 3} more }</h4>`,
     "<p>amount: optional { currency, value }. currency: optional string Lowercase ISO-4217 currency. value: optional number The numeric value of the cost.</p>",
@@ -177,52 +177,48 @@ test("normalizeDocument strips markup but keeps a bare < comparison as text", ()
   assert.equal(normalizeDocument("~/.gemini/tmp/<project_hash>/chats/ &lt;= 1"), "~/.gemini/tmp/ /chats/ <= 1");
 });
 
-test("Gemini pricing markers anchor on the priced gemini-2.5-pro rows of the Markdown mirror and keep its literal <=", async () => {
+test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows after gemini-2.5-pro retirement", async () => {
   const contracts = await readProviderContracts();
   const resource = contracts.contracts.find((entry) => entry.id === "google-gemini")
     .resources.find((entry) => entry.kind === "pricing");
   assert.equal(resource.url, "https://aistudio.google.com/docs/pricing.md");
   const genericMarkers = ["Output price (including thinking tokens)", "Context caching price", "Paid Tier, per 1M tokens in USD"];
-  for (const marker of [...genericMarkers, "gemini-2.5-pro", "$10.00, prompts <= 200k tokens", "$15.00, prompts > 200k", "Gemini 3.8 Flash rates"]) {
+  for (const marker of [...genericMarkers, "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "Starting December 15, 2026, requests automatically route to", "$7.50 starting January 1, 2027"]) {
     assert.ok(resource.requiredMarkers.includes(marker), `missing required marker: ${marker}`);
   }
-  // The Markdown mirror lists newer models first, as the real page does. Their rows
-  // are what the generic markers anchor on; the padding keeps the priced model
-  // outside their windows. The tables write "prompts <= 200k tokens" with a literal
-  // "<", which normalizeDocument keeps as text.
+  // The Markdown mirror lists newer Gemini 4 models first, as the real page does. Their rows
+  // are what the generic markers anchor on; the padding keeps Gemini 3.8 Flash outside their
+  // windows so a rate change on 3.8 Flash is still caught.
   const padding = "unchanged ".repeat(60);
   const table = (rows) => ["{% table %}", "* Feature", "* Free Tier", "* Paid Tier, per 1M tokens in USD", ...rows.flatMap((row) => ["---", ...row]), "{% /table %}"].join("\n");
-  const page = (outputAbove200k) => [
+  const page = (flashOutputNextYear) => [
     "# Gemini Developer API pricing",
-    "## Gemini 4 Argon  {% id=\"gemini-4-argon\" %}",
+    "## Gemini 4 Carbon  {% id=\"gemini-4-carbon\" %}",
+    "*[`gemini-4-carbon`](/docs/models/gemini-4-carbon)*",
     table([
-      ["* Input price", "* Not available", "* $2.00 through November 30, 2026.   \n  $4.00 starting December 1, 2026."],
-      ["* Output price (including thinking tokens)", "* Not available", "* $10.00 through November 30, 2026.   \n  $20.00 starting December 1, 2026."],
-      ["* Context caching price", "* Not available", "* $0.10 through November 30, 2026.   \n  $0.20 starting December 1, 2026."]
+      ["* Input price", "* Not available", "* $4.00"],
+      ["* Output price (including thinking tokens)", "* Not available", "* $20.00"],
+      ["* Context caching price", "* Not available", "* $0.20"]
     ]),
+    "## Gemini 4 Neon  {% id=\"gemini-4-neon\" %}",
+    "*[`gemini-4-neon`](/docs/models/gemini-4-neon)*",
+    "## Gemini 4 Hydrogen  {% id=\"gemini-4-hydrogen\" %}",
+    "*[`gemini-4-hydrogen`](/docs/models/gemini-4-hydrogen)*",
+    "## Gemini 4 Argon  {% id=\"gemini-4-argon\" %}",
+    "*[`gemini-4-argon`](/docs/models/gemini-4-argon)*",
+    "Gemini 4 Argon is a deprecated Gemini 4 frontier reasoning model. Starting December 15, 2026, requests automatically route to Gemini 4 Carbon.",
     padding,
     "## Gemini 3.8 Flash  {% id=\"gemini-3.8-flash\" %}",
     table([
       ["* Input price", "* Free of charge", "* $0.75 through December 31, 2026.   \n  $1.50 starting January 1, 2027."],
-      ["* Output price (including thinking tokens)", "* Free of charge", "* $3.75 through December 31, 2026.   \n  $7.50 starting January 1, 2027."],
+      ["* Output price (including thinking tokens)", "* Free of charge", `* $3.75 through December 31, 2026.   \n  ${flashOutputNextYear} starting January 1, 2027.`],
       ["* Context caching price", "* Free of charge", "* $0.075 through December 31, 2026.   \n  $0.15 starting January 1, 2027."]
-    ]),
-    padding,
-    "## Gemini 2.5 Pro  {% id=\"gemini-2.5-pro\" %}",
-    "*[`gemini-2.5-pro`](/docs/models/gemini-2.5-pro)*",
-    "{% callout type=\"caution\" %}\nGemini 2.5 Pro (`gemini-2.5-pro`) is deprecated. Effective December 1, 2026, all API requests to `gemini-2.5-pro` will automatically route to Gemini 3.8 Flash and be billed at Gemini 3.8 Flash rates.\n{% /callout %}",
-    table([
-      ["* Input price", "* Free of charge", "* $1.25, prompts <= 200k tokens    \n  $2.50, prompts > 200k tokens"],
-      ["* Output price (including thinking tokens)", "* Free of charge", `* $10.00, prompts <= 200k tokens    \n  ${outputAbove200k}, prompts > 200k`],
-      ["* Context caching price", "* Not available", "* $0.125, prompts <= 200k tokens    \n  $0.25, prompts > 200k    \n  $4.50 / 1,000,000 tokens per hour (storage price)"]
     ]),
     padding
   ].join("\n");
-  const reviewed = normalizeDocument(page("$15.00"));
-  const repriced = normalizeDocument(page("$16.00"));
-  // Both tiers of every priced row survive normalization, so each is a claim.
-  assert.ok(reviewed.includes(normalizeDocument("$10.00, prompts <= 200k tokens $15.00, prompts > 200k")));
-  // The generic markers alone never see a gemini-2.5-pro price change.
+  const reviewed = normalizeDocument(page("$7.50"));
+  const repriced = normalizeDocument(page("$8.50"));
+  // The generic markers alone never see a Gemini 3.8 Flash price change below the fold.
   assert.equal(semanticFingerprint(repriced, genericMarkers), semanticFingerprint(reviewed, genericMarkers));
   assert.notEqual(semanticFingerprint(repriced, resource.requiredMarkers), semanticFingerprint(reviewed, resource.requiredMarkers));
 
@@ -237,12 +233,12 @@ test("Gemini pricing markers anchor on the priced gemini-2.5-pro rows of the Mar
       }]
     }]
   };
-  const [current] = await inspectRemoteContracts(fixture, async () => new Response(page("$15.00")));
+  const [current] = await inspectRemoteContracts(fixture, async () => new Response(page("$7.50")));
   assert.equal(current.state, "current");
   assert.deepEqual(current.missingMarkers, []);
-  const [observation] = await inspectRemoteContracts(fixture, async () => new Response(page("$16.00")));
+  const [observation] = await inspectRemoteContracts(fixture, async () => new Response(page("$8.50")));
   assert.equal(observation.state, "stale_contract");
-  assert.deepEqual(observation.missingMarkers, ["$15.00, prompts > 200k"]);
+  assert.deepEqual(observation.missingMarkers, ["$7.50 starting January 1, 2027"]);
   assert.equal(observation.error, "reviewed semantic fingerprint changed");
 });
 

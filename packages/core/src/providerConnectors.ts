@@ -438,6 +438,7 @@ type OpenAiUsageResult = {
   api_key_id?: string | null;
   model?: string | null;
   batch?: boolean | null;
+  completion_window?: string | null;
   service_tier?: string | null;
 };
 
@@ -2482,17 +2483,17 @@ function knownProviderFields(provider: string, label: string): Set<string> {
   // as drift, burying real drift signals in thousands of false positives.
   const common = ["data", "data[]", "has_more", "hasMore", "next_page", "nextPage", "object", "links", "links.next"];
   // OpenAI documents `api_source` ("agents_api" | "unlabeled" | null) on every
-  // Costs and Usage result; it is null unless grouped by it. Neither request
-  // here groups by it and no record id includes it, so a split by source
-  // collides on the record id and dedupe still marks coverage partial. Costs
-  // `quantity_unit` (an open string such as "tokens", or null) labels
-  // `quantity`, which is stored but never summed, shown or priced, so the
-  // unit is accepted without being read.
+  // Costs and Usage result and `completion_window` ("2h" | "8h" | "unlabeled" | null)
+  // on Usage completions results; both are null unless grouped by them. Neither
+  // request here groups by them and no record id includes them, so a split collides
+  // on the record id and dedupe still marks coverage partial. Costs `quantity_unit`
+  // (an open string such as "tokens", or null) labels `quantity`, which is stored
+  // but never summed, shown or priced, so the unit is accepted without being read.
   if (provider === "openai" && label.includes("costs")) {
     return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].amount", "data[].results[].amount.value", "data[].results[].amount.currency", "data[].results[].line_item", "data[].results[].organization_id", "data[].results[].organization_name", "data[].results[].project_id", "data[].results[].project_name", "data[].results[].user_id", "data[].results[].user_email", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].quantity", "data[].results[].quantity_unit"]);
   }
   if (provider === "openai" && label.includes("usage")) {
-    return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].input_tokens", "data[].results[].input_uncached_tokens", "data[].results[].input_cache_write_tokens", "data[].results[].input_cache_write_30m_tokens", "data[].results[].input_cache_write_12h_tokens", "data[].results[].input_cached_tokens", "data[].results[].input_text_tokens", "data[].results[].input_image_tokens", "data[].results[].input_audio_tokens", "data[].results[].input_cached_text_tokens", "data[].results[].input_cached_image_tokens", "data[].results[].input_cached_audio_tokens", "data[].results[].output_tokens", "data[].results[].output_text_tokens", "data[].results[].output_image_tokens", "data[].results[].output_audio_tokens", "data[].results[].num_model_requests", "data[].results[].project_id", "data[].results[].user_id", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].model", "data[].results[].batch", "data[].results[].service_tier"]);
+    return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].input_tokens", "data[].results[].input_uncached_tokens", "data[].results[].input_cache_write_tokens", "data[].results[].input_cache_write_30m_tokens", "data[].results[].input_cache_write_12h_tokens", "data[].results[].input_cached_tokens", "data[].results[].input_text_tokens", "data[].results[].input_image_tokens", "data[].results[].input_audio_tokens", "data[].results[].input_cached_text_tokens", "data[].results[].input_cached_image_tokens", "data[].results[].input_cached_audio_tokens", "data[].results[].output_tokens", "data[].results[].output_text_tokens", "data[].results[].output_image_tokens", "data[].results[].output_audio_tokens", "data[].results[].num_model_requests", "data[].results[].project_id", "data[].results[].user_id", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].model", "data[].results[].batch", "data[].results[].completion_window", "data[].results[].service_tier"]);
   }
   if (provider === "anthropic" && label.toLowerCase().includes("cost")) {
     return new Set([...common, "data[].starting_at", "data[].ending_at", "data[].results", "data[].results[]", "data[].results[].amount", "data[].results[].currency", "data[].results[].cost_type", "data[].results[].description", "data[].results[].model", "data[].results[].workspace_id", "data[].results[].token_type", "data[].results[].service_tier", "data[].results[].context_window", "data[].results[].inference_geo", "data[].results[].speed"]);
@@ -2504,9 +2505,10 @@ function knownProviderFields(provider: string, label: string): Set<string> {
     return new Set([...common, "download_links", "download_links[]", "day_totals", "day_totals[]", "day_totals[].day", "day_totals[].daily_active_users", "day_totals[].totals_by_model_feature", "day_totals[].totals_by_model_feature[]", "day_totals[].totals_by_model_feature[].model", "day_totals[].totals_by_model_feature[].feature", "day_totals[].totals_by_model_feature[].engaged_users", "day_totals[].totals_by_model_feature[].total_requests", "day_totals[].totals_by_model_feature[].user_initiated_interaction_count", "day_totals[].totals_by_cli", "day_totals[].totals_by_cli.request_count", "day_totals[].totals_by_cli.prompt_count", "day_totals[].totals_by_cli.session_count", "day_totals[].totals_by_cli.token_usage", "day_totals[].totals_by_cli.token_usage.prompt_tokens_sum", "day_totals[].totals_by_cli.token_usage.output_tokens_sum", "day_totals[].totals_by_cli.token_usage.avg_tokens_per_request", "day_totals[].totals_by_cli.engaged_users", "day_totals[].totals_by_cli.total_requests", "report_start_day", "report_end_day", "created_at", "generated_at", "etl_id", "day_partition", "entity_id_partition", "enterprise_id", "organization_id"]);
   }
   if (provider === "github-copilot" && label.toLowerCase().includes("ai-credit")) {
-    // Documented 2026 enhanced-billing usage report shape: a timePeriod echo
-    // plus usageItems rows (product/sku/model with gross/discount/net money).
-    return new Set([...common, "timePeriod", "timePeriod.year", "timePeriod.month", "timePeriod.day", "usageItems", "usageItems[]", "usageItems[].date", "usageItems[].product", "usageItems[].sku", "usageItems[].model", "usageItems[].unitType", "usageItems[].pricePerUnit", "usageItems[].grossQuantity", "usageItems[].grossAmount", "usageItems[].discountQuantity", "usageItems[].discountAmount", "usageItems[].netQuantity", "usageItems[].netAmount", "usageItems[].organizationName", "usageItems[].repositoryName"]);
+    // Documented 2026 enhanced-billing usage report shape: timePeriod, organization,
+    // plus usageItems rows (product/sku/model with gross/discount/net money and optional
+    // token breakdown counts; money remains solely grossAmount/discountAmount/netAmount).
+    return new Set([...common, "organization", "timePeriod", "timePeriod.year", "timePeriod.month", "timePeriod.day", "usageItems", "usageItems[]", "usageItems[].date", "usageItems[].product", "usageItems[].sku", "usageItems[].model", "usageItems[].unitType", "usageItems[].pricePerUnit", "usageItems[].grossQuantity", "usageItems[].grossAmount", "usageItems[].discountQuantity", "usageItems[].discountAmount", "usageItems[].netQuantity", "usageItems[].netAmount", "usageItems[].organizationName", "usageItems[].repositoryName", "usageItems[].tokenInput", "usageItems[].tokenOutput", "usageItems[].tokenImageInput", "usageItems[].tokenImageOutput", "usageItems[].tokenCacheRead", "usageItems[].tokenCacheWrite"]);
   }
   if (provider === "github-copilot" && label.toLowerCase().includes("seats")) {
     return new Set([...common, "total_seats", "seats", "seats[]", "seats[].created_at", "seats[].updated_at", "seats[].pending_cancellation_date", "seats[].last_activity_at", "seats[].last_activity_editor", "seats[].last_authenticated_at", "seats[].plan_type", "seats[].login", "seats[].id", "seats[].assignee", "seats[].assignee.login", "seats[].assignee.email", "seats[].assignee.id", "seats[].assignee.node_id", "seats[].assignee.avatar_url", "seats[].assignee.html_url", "seats[].assignee.type", "seats[].assignee.site_admin", "seats[].assigning_team", "seats[].organization"]);

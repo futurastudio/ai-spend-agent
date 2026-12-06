@@ -2233,6 +2233,7 @@ describe("real provider connector implementations", () => {
     expect(result.financials.headlineBasis).toBe("provider_reported_billed_cost");
     expect(result.financials.headlineUsd).toBeCloseTo(43.25625487, 6);
     expect(result.completeness).toBe("verified");
+    expect(result.qa.responseDrift).toEqual([]);
     expect(result.source.financialEvidence).toBe("verified");
     expect(result.qa.instructions.some((line) => line.startsWith("Reconciliation verified:"))).toBe(true);
     expect(JSON.stringify(result)).not.toContain(fakeToken);
@@ -2448,6 +2449,7 @@ describe("real provider connector implementations", () => {
     expect(result.financials.headlineBasis).toBe("provider_reported_billed_cost");
     expect(result.financials.headlineUsd).toBeCloseTo(43.26, 6);
     expect(result.completeness).toBe("verified");
+    expect(result.qa.responseDrift).toEqual([]);
     expect(result.source.financialEvidence).toBe("verified");
     expect(result.qa.instructions.some((line) => line.startsWith("Reconciliation verified:"))).toBe(true);
     expect(JSON.stringify(result)).not.toContain(fakeToken);
@@ -3012,6 +3014,7 @@ describe("real provider connector implementations", () => {
     expect(result.qa.responseDrift).toEqual([]);
     expect(result.coverage).toBe("complete");
     expect(result.completeness).toBe("verified");
+    expect(result.qa.responseDrift).toEqual([]);
     expect(result.source.financialEvidence).toBe("verified");
     expect(result.financials).toEqual({
       providerReportedBilledUsd: 2.5,
