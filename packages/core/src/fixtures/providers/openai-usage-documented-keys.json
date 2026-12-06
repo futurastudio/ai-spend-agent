@@ -33,6 +33,7 @@
           "api_source": null,
           "model": "gpt-5",
           "batch": false,
+          "completion_window": null,
           "service_tier": "default"
         },
         {
@@ -60,6 +61,7 @@
           "api_source": null,
           "model": "gpt-5-mini",
           "batch": false,
+          "completion_window": null,
           "service_tier": "default"
         }
       ]
@@ -96,6 +98,7 @@
           "api_source": null,
           "model": "gpt-5",
           "batch": true,
+          "completion_window": "2h",
           "service_tier": "default"
         }
       ]
