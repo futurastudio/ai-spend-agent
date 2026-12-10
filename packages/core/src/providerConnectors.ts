@@ -442,7 +442,7 @@ type OpenAiUsageResult = {
   service_tier?: string | null;
 };
 
-type NormalizerOptions = { sourceId: string; observedFrom: string; accountId?: string };
+type NormalizerOptions = { sourceId: string; observedFrom: string; accountId?: string; timestamp?: string };
 
 export function normalizeOpenAiCostResponse(response: unknown, options: NormalizerOptions): UsageRecord[] {
   const data = isObject(response) && Array.isArray(response.data) ? response.data : [];
@@ -745,7 +745,7 @@ function anthropicClaudeCodeIdDimensions(row: Record<string, unknown>): string[]
 
 export function normalizeGitHubCopilotSeatResponse(response: unknown, options: NormalizerOptions): UsageRecord[] {
   const seats = extractArray(response, "seats");
-  const timestamp = new Date().toISOString();
+  const timestamp = options.timestamp ?? new Date().toISOString();
   return seats.flatMap((seat) => {
     if (!isRecord(seat)) return [];
     const assignee = isRecord(seat.assignee) ? seat.assignee : {};
@@ -1198,9 +1198,10 @@ async function fetchGitHubCopilot(input: ProviderConnectorInput, token: string, 
     metricsFetch.pages.flatMap((page) => normalizeGitHubCopilotMetricsResponse(page, { sourceId, observedFrom: "GitHub Copilot metrics API", accountId })),
     metricsFetch
   );
+  const seatSnapshotTimestamp = new Date().toISOString();
   const seatRecords = seatFetch
     ? dedupeGitHubCopilotRecordsById(
-        seatFetch.pages.flatMap((page) => normalizeGitHubCopilotSeatResponse(page, { sourceId, observedFrom: "GitHub Copilot billing seats API", accountId })),
+        seatFetch.pages.flatMap((page) => normalizeGitHubCopilotSeatResponse(page, { sourceId, observedFrom: "GitHub Copilot billing seats API", accountId, timestamp: seatSnapshotTimestamp })),
         seatFetch
       )
     : [];
