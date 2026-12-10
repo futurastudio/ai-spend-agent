@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "reviewedAt": "2026-12-06",
+  "reviewedAt": "2026-12-10",
   "defaultReviewCadenceDays": 14,
   "statusVocabulary": [
     "current",
@@ -58,7 +58,7 @@
             "The numeric value of the cost"
           ],
           "semanticSha256": "649753f661a92d0d38c179ce88ff92fe4e2a61a60f978df16a6f7661f35d9bf9",
-          "contentSha256": "e565af737d655a1267550362c6862f8c9ca3c677225234676b6c4f91e537629e"
+          "contentSha256": "16f3e3f631f6b37e592cd7deb6f3f9338b7e26a9d6de767f34e193510e44d2db"
         },
         {
           "kind": "pricing",
@@ -70,7 +70,7 @@
             "Cache writes cost 1.25× the uncached input rate for a 30-minute lifetime and 2.5× for a 12-hour lifetime"
           ],
           "semanticSha256": "4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c",
-          "contentSha256": "82bc797017e59a4756efd210da5ebfb50db46bd223ddfa0246eca4dcdaef7c1c"
+          "contentSha256": "3cd50c958c5d43fcfa5f0b59e1ff6cc17d7bdc11a518c6c0d67ba802542b4827"
         },
         {
           "kind": "pricing",
@@ -82,7 +82,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87",
-          "contentSha256": "6fffac1c3027f085c50863cdfeef00588bd284ef14e527c81a6c56674172a2e1"
+          "contentSha256": "d78758378a712a55e9235344e5219fb742be2cd70efb9d962b12772b4a4cb96a"
         },
         {
           "kind": "pricing",
@@ -94,7 +94,7 @@
             "Cache writes are billed at 1.25x the uncached input token rate"
           ],
           "semanticSha256": "3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22",
-          "contentSha256": "952d11402d527efd41eb1d9a9a0f82d500d517e017117981c677c63c6d01333b"
+          "contentSha256": "b7dea4338314fad47c590933ee02ac514489e6e8366c889bb43d2104195d337e"
         },
         {
           "kind": "pricing",
@@ -170,7 +170,7 @@
             "Priority Tier costs use a different billing model and are not included in the cost endpoint"
           ],
           "semanticSha256": "d1ff3bbfcb7a02a98f4fe40398be1fcc4cb7bb39f30aa39f0769caf3f204724c",
-          "contentSha256": "ef7d9f32570170ff244c768e3657504fa82d9b4afb903fcf17f6a48a83a64263"
+          "contentSha256": "6152e9ad998d71a8fc259dd5fed47efac71fbf3f9191dbbeaae0cbf5de385cfe"
         },
         {
           "kind": "contract",
@@ -184,27 +184,27 @@
             "Migrate from the Usage and Cost API"
           ],
           "semanticSha256": "95cdaf9e0f840e1e989a4137957ce752407ea486ad81e6438d29990de2591acc",
-          "contentSha256": "6776d0e0aeea668444dc00463b5f615f887821d94c298830f2aae8bf75a57a87"
+          "contentSha256": "5645225aa8f9bebc3014f59f6da894bc8022844b8659df1b7f0035cceee46006"
         },
         {
           "kind": "contract-cost-report",
           "url": "https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve",
           "requiredMarkers": [
-            "GET /v1/organizations/cost_report [legacy]",
+            "GET / v1/ organizations/ cost_report [legacy]",
             "this endpoint is part of the legacy usage and cost api",
             "optional array of \"description\" or \"workspace_id\"",
             "betacostreport",
             "context_window",
             "token_type"
           ],
-          "semanticSha256": "3da06c6d40c4f2d2dfce137ef44b5720de8a1b456cb189512468ff16cf10fb7b",
-          "contentSha256": "87d9daf2eb2197d1bbe7426bd3e034fb54a306804ecf23d5758c66a05f88e758"
+          "semanticSha256": "632a942e875975b1e0ebd7f4eba0b03d00024851f101e25d3e4894ba3d85c887",
+          "contentSha256": "59c2428b2de050b9ad3ec70b0d8e0e1a4a600eb18dfe4aa1b7149e9fa94b706f"
         },
         {
           "kind": "contract-usage-messages",
           "url": "https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages",
           "requiredMarkers": [
-            "GET /v1/organizations/usage_report/messages [legacy]",
+            "GET / v1/ organizations/ usage_report/ messages [legacy]",
             "this endpoint is part of the legacy usage and cost api",
             "optional array of \"account_id\" or \"api_key_id\" or \"context_window\" or 6 more",
             "array of betaanalyticsservicetier",
@@ -212,14 +212,14 @@
             "cache_read_input_tokens",
             "uncached_input_tokens"
           ],
-          "semanticSha256": "d5b416ce933fb33416a5cae2d479b96871730251518a4fb6b7f12cc3a60fd9c6",
-          "contentSha256": "f74cca898e8c0ee25a471e7633d5c6043c0d7e153235b1d760c6cda819a5139c"
+          "semanticSha256": "86995b4594f20ec93325a3eda2d07617a1b6ebc2c08eb0ee066fccc6fc92c48e",
+          "contentSha256": "367a1770b6b8d6f61758d6872317645ff364e92725acb5deeee7d27e29eaf7e9"
         },
         {
           "kind": "contract-claude-code",
           "url": "https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code",
           "requiredMarkers": [
-            "GET /v1/organizations/usage_report/claude_code",
+            "GET / v1/ organizations/ usage_report/ claude_code",
             "UTC date in YYYY-MM-DD format. Returns metrics for this single day only.",
             "betaclaudecodeusagereport",
             "core_metrics",
@@ -229,8 +229,8 @@
             "tool_actions",
             "subscription_type"
           ],
-          "semanticSha256": "e20221cb1b3677c492ce85b006f6f061fdb3a02be1af5676d5099c066b8e939c",
-          "contentSha256": "162808f634822564cb54c5352711e529b221759d77a2b1adb1295c92fa5dbb04"
+          "semanticSha256": "fc366cab48610ce997111fca4ce0b24c9859225aa5d599a954d993f03e8658cb",
+          "contentSha256": "887db3c9ae7d6806289b4a3ba40c11fdb6e6173547fc5e582959a38ee256d139"
         },
         {
           "kind": "pricing",
@@ -259,7 +259,7 @@
             "include the full 1M token context window at standard pricing"
           ],
           "semanticSha256": "10b565a8f7f774f0b20b209f88a6f2d0ff9a1437c1681d6aabad5fc14c30488d",
-          "contentSha256": "c77f347a42742c616955d2e30c2efb3a30b788005f31c322cbbf578abc6bcc0c"
+          "contentSha256": "75dfc291525fb142eb0c376f178c5e2bbfc65e4172884d9d770cc9e58a80937f"
         }
       ]
     },
@@ -317,7 +317,7 @@
             "on deployments that do not offer it, its fields are left out of the response"
           ],
           "semanticSha256": "dace4f9b62ddac47b7457b06ad0307291e8275a1460d50cde88678b86ab95c19",
-          "contentSha256": "587b8adf2a1ecf2f845213251e7e5d7969ae3cfa59058ce36624716cdd01ba5a"
+          "contentSha256": "4bed9e7eb163a2bd242f782c15886a02d46f18bceac8972eb15e4ace6c48037e"
         }
       ]
     },
@@ -391,8 +391,8 @@
             "$0.075 through December 31, 2026",
             "$0.15 starting January 1, 2027"
           ],
-          "semanticSha256": "4ff7738c1dcc9ce31e1cf223b61bf27781dac418c0ac69ddc213a197039d0a39",
-          "contentSha256": "ffda688278f4fe17f2509271ee0871c79d07b28ac28032ed4644f6dedf09b2c2"
+          "semanticSha256": "d4092cd71dc484934779e18450c5a57d2e767db0f91dab4d0f78dc6297a7f68b",
+          "contentSha256": "59967e500cb57b46279beefbe32827c539f9448ae12973978d68a8a78b9671f8"
         },
         {
           "kind": "reconciliation",
@@ -404,7 +404,7 @@
             "Pricing data"
           ],
           "semanticSha256": "e3b2895bda58878db2a9db2f5a3de62ab49f9af07399ef9c3591caa72680440e",
-          "contentSha256": "551d7397a8ceaff62496a871da9277e523d1dfe1d73b706b8e3b00b12e219e84"
+          "contentSha256": "ea94bcbd8ce6edc437bc62ac337c09156b68f4ba51db700fb0b30f0c65293846"
         }
       ]
     },
@@ -449,8 +449,8 @@
             "chargedCents",
             "reconcile event-level costs"
           ],
-          "semanticSha256": "117e7f2737dc274dd21f83a6886bacea23324b5f81b79e9eb6bc79d14b1e4121",
-          "contentSha256": "2dc54c78cc50711c9bc36e9c6384d879e301bb8ff62615ee1037bf603131b60a"
+          "semanticSha256": "0d9c452ac4736d0abcba52c72e6bab556531af8cb509d3bc80aa08c1bca1a591",
+          "contentSha256": "b644903625a3e94907957d89d060d30d9cf390e32033713762c37a28002da94e"
         },
         {
           "kind": "pricing",
@@ -468,8 +468,8 @@
             "US Data Residency",
             "Opting in to regional data residency incurs a 10% uplift"
           ],
-          "semanticSha256": "dee226ab5ae440ad3379430ec397ed4c7458af43f767e1ff6982bd6ab49dac98",
-          "contentSha256": "102adbeadfd1a9fe33dca42be95ce106f049c252e099bdf4e2923104082fd556"
+          "semanticSha256": "d88e776eb82bafcd5747a52a5ec9b0c42d4542bdf45b409ef7d3835e8a2f388e",
+          "contentSha256": "3c949333a10120ddd83e9610f7950354eeffe731e2c0ced82842e6e2b3b69134"
         }
       ]
     },
@@ -533,7 +533,7 @@
             "Included AI credits do not carry over between months"
           ],
           "semanticSha256": "14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af",
-          "contentSha256": "0d0e3665a75e13f1ee2402e37d4dacee21cff1247816fdc4a14c0d4928d86c8e"
+          "contentSha256": "8cd20ccaaf89e9a43964b8beb127fcd57ca13eb27ae3ff06a808c30903a44b2e"
         }
       ]
     }

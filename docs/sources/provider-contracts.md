@@ -2,7 +2,7 @@
 
 # Provider financial contracts
 
-Contract schema v1; reviewed 2026-12-06.
+Contract schema v1; reviewed 2026-12-10.
 
 These contracts are the reviewed financial rulebook for each provider source. They do not imply that every declared surface is implemented, that a user's account was connected, or that an invoice reconciled. Implemented connector coverage is listed separately. Provider-reported cost, API-equivalent value, plan context, credits and final invoices remain separate.
 
@@ -38,10 +38,10 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Prepaid credit application, tax, refunds, discounts and final cash settlement
   - Usage endpoints other than the connector's explicitly fetched surfaces
 - Official sources:
-  - [contract](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) — alert class `financial_schema`; semantic `649753f661a92d0d38c179ce88ff92fe4e2a61a60f978df16a6f7661f35d9bf9`; reviewed content `e565af737d655a1267550362c6862f8c9ca3c677225234676b6c4f91e537629e`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c`; reviewed content `82bc797017e59a4756efd210da5ebfb50db46bd223ddfa0246eca4dcdaef7c1c`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87`; reviewed content `6fffac1c3027f085c50863cdfeef00588bd284ef14e527c81a6c56674172a2e1`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22`; reviewed content `952d11402d527efd41eb1d9a9a0f82d500d517e017117981c677c63c6d01333b`
+  - [contract](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) — alert class `financial_schema`; semantic `649753f661a92d0d38c179ce88ff92fe4e2a61a60f978df16a6f7661f35d9bf9`; reviewed content `16f3e3f631f6b37e592cd7deb6f3f9338b7e26a9d6de767f34e193510e44d2db`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c`; reviewed content `3cd50c958c5d43fcfa5f0b59e1ff6cc17d7bdc11a518c6c0d67ba802542b4827`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87`; reviewed content `d78758378a712a55e9235344e5219fb742be2cd70efb9d962b12772b4a4cb96a`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22`; reviewed content `b7dea4338314fad47c590933ee02ac514489e6e8366c889bb43d2104195d337e`
   - [pricing](https://developers.openai.com/api/docs/pricing.md) — semantic `3b6ed1dae8f253a048a98f8997d72fecac6852e0a6f6661eea0d3d0aeb5d25ba`; reviewed content `90d5979b2539148267bb47340e056adb0858482e013052fdbacd3f4c345ccbbf`
 
 ## Anthropic Platform Usage and Cost Admin API
@@ -73,12 +73,12 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Claude Platform on AWS, which does not expose the named Usage and Cost APIs
   - Claude Models on Google Cloud (Anthropic managed), where only the usage endpoint is reachable and cost must come from the Analytics API or the Console
 - Official sources:
-  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) — semantic `d1ff3bbfcb7a02a98f4fe40398be1fcc4cb7bb39f30aa39f0769caf3f204724c`; reviewed content `ef7d9f32570170ff244c768e3657504fa82d9b4afb903fcf17f6a48a83a64263`
-  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) — semantic `95cdaf9e0f840e1e989a4137957ce752407ea486ad81e6438d29990de2591acc`; reviewed content `6776d0e0aeea668444dc00463b5f615f887821d94c298830f2aae8bf75a57a87`
-  - [contract-cost-report](https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve) — semantic `3da06c6d40c4f2d2dfce137ef44b5720de8a1b456cb189512468ff16cf10fb7b`; reviewed content `87d9daf2eb2197d1bbe7426bd3e034fb54a306804ecf23d5758c66a05f88e758`
-  - [contract-usage-messages](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages) — semantic `d5b416ce933fb33416a5cae2d479b96871730251518a4fb6b7f12cc3a60fd9c6`; reviewed content `f74cca898e8c0ee25a471e7633d5c6043c0d7e153235b1d760c6cda819a5139c`
-  - [contract-claude-code](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code) — semantic `e20221cb1b3677c492ce85b006f6f061fdb3a02be1af5676d5099c066b8e939c`; reviewed content `162808f634822564cb54c5352711e529b221759d77a2b1adb1295c92fa5dbb04`
-  - [pricing](https://platform.claude.com/docs/en/about-claude/pricing) — semantic `10b565a8f7f774f0b20b209f88a6f2d0ff9a1437c1681d6aabad5fc14c30488d`; reviewed content `c77f347a42742c616955d2e30c2efb3a30b788005f31c322cbbf578abc6bcc0c`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) — semantic `d1ff3bbfcb7a02a98f4fe40398be1fcc4cb7bb39f30aa39f0769caf3f204724c`; reviewed content `6152e9ad998d71a8fc259dd5fed47efac71fbf3f9191dbbeaae0cbf5de385cfe`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) — semantic `95cdaf9e0f840e1e989a4137957ce752407ea486ad81e6438d29990de2591acc`; reviewed content `5645225aa8f9bebc3014f59f6da894bc8022844b8659df1b7f0035cceee46006`
+  - [contract-cost-report](https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve) — semantic `632a942e875975b1e0ebd7f4eba0b03d00024851f101e25d3e4894ba3d85c887`; reviewed content `59c2428b2de050b9ad3ec70b0d8e0e1a4a600eb18dfe4aa1b7149e9fa94b706f`
+  - [contract-usage-messages](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages) — semantic `86995b4594f20ec93325a3eda2d07617a1b6ebc2c08eb0ee066fccc6fc92c48e`; reviewed content `367a1770b6b8d6f61758d6872317645ff364e92725acb5deeee7d27e29eaf7e9`
+  - [contract-claude-code](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code) — semantic `fc366cab48610ce997111fca4ce0b24c9859225aa5d599a954d993f03e8658cb`; reviewed content `887db3c9ae7d6806289b4a3ba40c11fdb6e6173547fc5e582959a38ee256d139`
+  - [pricing](https://platform.claude.com/docs/en/about-claude/pricing) — semantic `10b565a8f7f774f0b20b209f88a6f2d0ff9a1437c1681d6aabad5fc14c30488d`; reviewed content `75dfc291525fb142eb0c376f178c5e2bbfc65e4172884d9d770cc9e58a80937f`
 
 ## Claude Enterprise Analytics
 
@@ -110,7 +110,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Claude Code through Amazon Bedrock
   - Organizations with customer-managed encryption keys: lines_of_code and commit_count can be zero, pull_request_count can be under-counted, and skills started with a slash command are not counted
 - Official sources:
-  - [contract](https://platform.claude.com/docs/en/manage-claude/analytics-api) — semantic `dace4f9b62ddac47b7457b06ad0307291e8275a1460d50cde88678b86ab95c19`; reviewed content `587b8adf2a1ecf2f845213251e7e5d7969ae3cfa59058ce36624716cdd01ba5a`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/analytics-api) — semantic `dace4f9b62ddac47b7457b06ad0307291e8275a1460d50cde88678b86ab95c19`; reviewed content `4bed9e7eb163a2bd242f782c15886a02d46f18bceac8972eb15e4ace6c48037e`
 
 ## Gemini CLI and Google billing evidence
 
@@ -138,8 +138,8 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Local session value is not a Google invoice
 - Official sources:
   - [contract](https://geminicli.com/docs/cli/session-management/) — semantic `053af142b8dc4997dbabef687cf7ce941ad14140d68742f8ada0f31ba1e5f65b`; reviewed content `369df7f0253355ee9e02d6d67ca18877155753acb2659c0fd0a62cf81aada257`
-  - [pricing](https://aistudio.google.com/docs/pricing.md) — semantic `4ff7738c1dcc9ce31e1cf223b61bf27781dac418c0ac69ddc213a197039d0a39`; reviewed content `ffda688278f4fe17f2509271ee0871c79d07b28ac28032ed4644f6dedf09b2c2`
-  - [reconciliation](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery) — semantic `e3b2895bda58878db2a9db2f5a3de62ab49f9af07399ef9c3591caa72680440e`; reviewed content `551d7397a8ceaff62496a871da9277e523d1dfe1d73b706b8e3b00b12e219e84`
+  - [pricing](https://aistudio.google.com/docs/pricing.md) — semantic `d4092cd71dc484934779e18450c5a57d2e767db0f91dab4d0f78dc6297a7f68b`; reviewed content `59967e500cb57b46279beefbe32827c539f9448ae12973978d68a8a78b9671f8`
+  - [reconciliation](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery) — semantic `e3b2895bda58878db2a9db2f5a3de62ab49f9af07399ef9c3591caa72680440e`; reviewed content `ea94bcbd8ce6edc437bc62ac337c09156b68f4ba51db700fb0b30f0c65293846`
 
 ## Cursor Admin API spending and usage events
 
@@ -165,8 +165,8 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - A fixture-only connector is not live or invoice reconciliation
   - Subscription and seat fees (X subscription tiers Free, Plus, Premium, Super, Ultra; Teams per-seat Premium, Super or Ultra; Enterprise custom), legacy seat contracts, prepaid-credit purchases, tax, credits and final invoice adjustments
 - Official sources:
-  - [contract](https://docs.grok.com/build/agents-window/account/teams/admin-api) — semantic `117e7f2737dc274dd21f83a6886bacea23324b5f81b79e9eb6bc79d14b1e4121`; reviewed content `2dc54c78cc50711c9bc36e9c6384d879e301bb8ff62615ee1037bf603131b60a`
-  - [pricing](https://docs.grok.com/build/agents-window/models-and-pricing) — semantic `dee226ab5ae440ad3379430ec397ed4c7458af43f767e1ff6982bd6ab49dac98`; reviewed content `102adbeadfd1a9fe33dca42be95ce106f049c252e099bdf4e2923104082fd556`
+  - [contract](https://docs.grok.com/build/agents-window/account/teams/admin-api) — semantic `0d9c452ac4736d0abcba52c72e6bab556531af8cb509d3bc80aa08c1bca1a591`; reviewed content `b644903625a3e94907957d89d060d30d9cf390e32033713762c37a28002da94e`
+  - [pricing](https://docs.grok.com/build/agents-window/models-and-pricing) — semantic `d88e776eb82bafcd5747a52a5ec9b0c42d4542bdf45b409ef7d3835e8a2f388e`; reviewed content `3c949333a10120ddd83e9610f7950354eeffe731e2c0ced82842e6e2b3b69134`
 
 ## GitHub Copilot AI-credit billing
 
@@ -195,7 +195,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Included-credit pools are plan context: a Copilot access organization has none, so discountAmount can be zero from the first credit
 - Official sources:
   - [contract](https://docs.github.com/en/rest/billing/usage) — semantic `ee63a9ac111a12141dc63dabcaa7312623f69a66b2b53b269cb40655abd72277`; reviewed content `bc5dfef61ce24038934834b7732c076e7494b7a4588f3de98b69ee0920ba9b54`
-  - [pricing](https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing) — semantic `14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af`; reviewed content `0d0e3665a75e13f1ee2402e37d4dacee21cff1247816fdc4a14c0d4928d86c8e`
+  - [pricing](https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing) — semantic `14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af`; reviewed content `8cd20ccaaf89e9a43964b8beb127fcd57ca13eb27ae3ff06a808c30903a44b2e`
 
 ## Drift behavior
 
