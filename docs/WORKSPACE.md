@@ -386,6 +386,85 @@ already accepted:
 Workspace reads it until that fact's retention ends or this machine disconnects; neither deletes the stored row or moves a seat plan set from it.
 That seat plan stays until the owner changes it.
 
+### How each coding agent is signed in
+
+So Workspace can tell coding sessions on a subscription from sessions paid by the
+token, a push can also send one sign-in observation per coding agent on the
+machine. It describes the machine when the push ran, never a session.
+
+**What is sent.** Exactly five fields: the kind (`agent_billing`), the agent
+(`claude_code` or `codex`), one of four words, where it was read, and the
+instant it was read. The four words:
+
+- `subscription`: a plan sign-in.
+- `api_key`: a first-party API key.
+- `cloud_or_gateway`: metered per token and not on a first-party key: a cloud
+  provider (Bedrock, Vertex, Foundry) or a gateway.
+- `not_known`: the machine gives no sign the CLI can stand on.
+
+No key, token, hash of either, email, name, account id or path is read into the
+fact. Of an environment or a settings file, only whether a name is present is
+used, never its value. No session fact changes: each keeps the fields and the
+key it had.
+
+**How Codex is read.** From `auth_mode` in `~/.codex/auth.json`: `apikey` is
+`api_key`, `chatgpt` is `subscription`, anything else is `not_known`.
+
+**How Claude Code is read.** The CLI asks Claude Code itself, with its
+documented `claude auth status`, and keeps three of the words in the answer. It
+runs that one command directly, with no shell. It takes two readings:
+
+- **The standing reading**, on every push: with every `ANTHROPIC_*` and
+  `CLAUDE_CODE_*` name removed from the command's environment. This is what a
+  session started without a terminal gets: the desktop app, daily sync.
+- **The terminal reading**, only when you run `workspace push` yourself in a
+  terminal: in that terminal's environment, as it is. A key exported in a
+  shell profile shows here and nowhere else.
+
+The same word from both is the machine's word. No standing sign-in and a word
+from the terminal is that word. Anything else is `not_known`: a terminal that
+gets one sign-in while the desktop app gets another, an answer the CLI has no
+word for, or no `claude` to ask.
+
+**Daily sync has no terminal.** It takes the standing reading, with the `claude`
+your terminal found, and reuses what your terminal last read for at most 30 days.
+After that, or if no push was ever run in a terminal, Claude Code reads
+`not_known` until you run `npx aibill@latest workspace push` in a terminal again.
+If it finds no sign-in where your terminal last found one, it also says
+`not_known`: the sign-in may be one a background run cannot reach, and the
+terminal's word alone is never said of the whole machine on that.
+`workspace status` shows what each part read as, when, and why a part is not
+known. It runs nothing and asks Claude Code nothing.
+
+**What it cannot see.** A terminal you never push from, a key a script sets for
+one run, a project's own `.claude/settings.json`, and a switch and back between
+two pushes. A machine with no `claude` on its path, such as one that only runs
+the desktop app, reads `not_known`.
+
+**When it is sent.** Only after this Workspace has announced, on an accepted
+push, that it takes the observation. Until then nothing is read and `claude` is
+not run. After that, a word Workspace has already accepted from this machine
+rides beside changed session facts in the one preview and one batch. A word it
+has not accepted yet goes alone, in its own previewed batch after the session
+facts, so a refusal can never hold session facts back. With no session fact to
+send, it goes alone when it changed or when Workspace last accepted it more
+than 14 days ago.
+
+**What stays on the machine.** `~/.aibill/workspace-sign-in.json`, a private
+file beside the pairing record: whether Workspace announced the observation,
+the word it last accepted per agent, what your terminal last read and when,
+where `claude` was found, and what the last push read. The pairing record
+itself gains no key, so an older aibill still reads it. A disconnect removes
+the file.
+
+**If it does not arrive.** A batch of observations alone that Workspace refuses
+is dropped, not retained. The CLI reads none again until a later accepted push
+announces them, and session pushes continue.
+
+**Leaving it out.** `AIBILL_NO_PLAN_TIER=1` leaves the observation out with the
+tier: nothing is read and `claude` is not run. A daily sync set up with that
+variable set leaves both out.
+
 ## If setup or sharing does not complete
 
 - **Unused request expired or cancelled:** `npx aibill@latest workspace connect --restart`

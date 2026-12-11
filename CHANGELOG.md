@@ -6,6 +6,50 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
+## 0.9.22 (unreleased)
+
+- **A push can say how each coding agent is signed in.** Once Workspace announces
+  that it takes them, `workspace push` sends one sign-in observation per coding
+  agent beside the session facts: five fields, one of four words (`subscription`,
+  `api_key`, `cloud_or_gateway`, `not_known`). Workspace uses it to tell coding
+  sessions on a subscription from sessions paid by the token. It describes the
+  machine when the push ran, never a session.
+  - Codex is read from `auth_mode` in `~/.codex/auth.json`. An existing sign-in
+    file that cannot be read or parsed reports `not_known` (`codex_auth_unreadable`)
+    rather than silently dropping Codex; an absent file still emits no fact.
+  - Claude Code is asked with its documented `claude auth status`, run directly
+    with no shell; three closed-set words of the answer are kept. No key, token,
+    hash, email, name, account id or path is read into the fact, and of an
+    environment or a settings file only whether a name is present is used. An
+    existing unreadable `~/.claude.json` or `~/.claude/settings.json` fails closed
+    to `not_known` rather than dropping or misclassifying.
+  - Claude Code gets two readings. One with every credential name removed, on
+    every push: what the desktop app and daily sync get. One in your terminal's
+    own environment, only when you run `workspace push` yourself in a terminal.
+    Daily sync reuses the terminal reading for at most 30 days and starts no
+    shell. Where the two differ, the terminal reading is older than that, or
+    daily sync finds no sign-in where the terminal last found one, the word is
+    `not_known`, and `workspace status` says why and how to refresh it.
+  - Claude Code finds its stored sign-in by the user's name: on macOS, asked with
+    no `USER` in the environment, it answers that nothing is signed in. A scheduled
+    job's environment may lack it, so the CLI fills the name in for every run.
+  - A word Workspace has not accepted from this machine yet goes in its own
+    previewed batch, after the session facts, so a refusal can never hold session
+    facts back. A refused batch of observations alone is dropped.
+  - No session fact changes: each keeps its fields and its key, and `apiKeyRef`
+    stays null.
+  - `AIBILL_NO_PLAN_TIER=1` leaves it out with the tier. The daily sync's consent
+    question now names it; a daily sync set up before this release runs the copy
+    of the CLI it was set up with and sends none until it is set up again.
+  - `~/.aibill/workspace-sign-in.json` is new: a private file beside the pairing
+    record that holds what is announced, accepted and kept. The pairing record
+    gains no key, so an older aibill, the copy a daily sync keeps included, still
+    reads it. While a batch that carries an observation is retained, an older
+    aibill refuses the pairing record, as it refuses any fact kind it does not know.
+  - Not known today: a machine with no `claude` on its path (desktop app only), a
+    Console sign-in (not yet sampled on a real machine), a terminal you never push
+    from, and a project's own `.claude/settings.json`.
+
 ## 0.9.21 (2026-12-06)
 
 - **Promotes self-serve machine pairing (`0.9.20`) and prior-month lookback to `latest`.**

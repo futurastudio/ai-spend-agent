@@ -4,7 +4,7 @@ import {
   sendWorkspacePending, disconnectWorkspace, WORKSPACE_BATCH_MAX_AGE_MS, WORKSPACE_ORIGIN, WORKSPACE_PLAN_REFRESH_DAYS, workspaceCanonicalJson, workspaceLockBlocks,
   workspacePushWindowStart, workspacePushDayClearsAt,
   WorkspaceCallsExcluded, WorkspaceEnrollmentRefusal, WorkspaceFactsOverSessionBound, WorkspaceStateFromNewerCli, WorkspaceStateLocked,
-  type WorkspaceAcceptedPlans, type WorkspaceAggregate, type WorkspaceEnvelope, type WorkspaceFact, type WorkspaceTransport, type WorkspaceExchangeTransport, type WorkspaceDisconnectTransport, type WorkspaceUnreportedPlan,
+  type WorkspaceAcceptedPlans, type WorkspaceAggregate, type WorkspaceEnvelope, type WorkspaceFact, type WorkspaceSignIn, type WorkspaceTransport, type WorkspaceExchangeTransport, type WorkspaceDisconnectTransport, type WorkspaceUnreportedPlan,
 } from "./workspaceConnect.js";
 import {
   authorizedWorkspaceSchedule, rememberScheduledBatch, scheduledBatchIsOwn, updateWorkspaceSchedule, withdrawWorkspaceScheduleConsent, workspaceScheduleLeftBehind,
@@ -92,6 +92,12 @@ import {
   detectLocalCredentials,
   detectLocalPlans,
   readAgentPlanFacts,
+  readAgentBillingFacts,
+  CLAUDE_TERMINAL_READING_MAX_AGE_DAYS,
+  type AgentBillingReason,
+  type AgentBillingReport,
+  type ClaudeAuthStatusRunner,
+  type KeptClaudeSignIn,
   AGENT_PLAN_TIER_OPT_OUT,
   redactSecrets,
   readSafeStateText,
@@ -387,6 +393,8 @@ export type CliRuntimeOptions = {
   workspaceLoadCalls?: () => Promise<Awaited<ReturnType<typeof loadLocalAgentFinancialUsage>>>;
   /** Test seam for the checkout lookup behind repository-named facts. */
   workspaceRepositoryRoot?: (directory: string) => string | undefined;
+  /** Test seam for the sign-in reader: the environment it looks in for `claude` and three names, and what stands in for `claude auth status`. Production reads `process.env` and runs the real command. */
+  workspaceSignIn?: { env?: Record<string, string | undefined>; runClaudeAuthStatus?: ClaudeAuthStatusRunner; platform?: NodeJS.Platform };
   /** Test/embedding override for the real checkout confirmed during native pairing. */
   workspaceDirectory?: string;
   /**
@@ -1772,6 +1780,48 @@ function workspaceTierReportLines(accepted: WorkspaceAcceptedPlans): string[] {
     ...(accepted.claude_code ? [] : ["A Claude Team or Enterprise seat does not report its tier yet: Workspace does not accept that source."])];
 }
 
+/** Why a sign-in reads not known, in words a person can act on. */
+const WORKSPACE_SIGN_IN_WHY: Record<AgentBillingReason, string> = {
+  claude_not_found: "`claude` was not found, so Claude Code could not be asked. Run npx aibill@latest workspace push in a terminal where `claude` runs; daily sync then uses the one that terminal found.",
+  no_answer: "`claude auth status` gave no answer in 10 seconds.",
+  not_recognized: "`claude auth status` gave an answer this version has no word for.",
+  no_sign_in: "Claude Code is not signed in on this machine.",
+  mixed: "a terminal gets one sign-in and a session started without one (the desktop app, daily sync) gets another, so no one word is true of this machine.",
+  terminal_never_read: "what a terminal gets has not been read yet. Run npx aibill@latest workspace push in a terminal once.",
+  terminal_stale: `what a terminal gets was last read more than ${CLAUDE_TERMINAL_READING_MAX_AGE_DAYS} days ago. Run npx aibill@latest workspace push in a terminal to read it again.`,
+  standing_lost: "daily sync finds no sign-in where a terminal last found one: Claude Code was signed out, or its sign-in cannot be reached without a terminal. Run npx aibill@latest workspace push in a terminal to read it again.",
+  codex_mode_not_recognized: "Codex's sign-in file names a mode this version has no word for.",
+  codex_auth_unreadable: "Codex's sign-in file exists but could not be read or parsed."
+};
+const WORKSPACE_SIGN_IN_READINGS: Record<string, string> = { no_sign_in: "no sign-in", not_recognized: "an answer this version has no word for", no_answer: "no answer", claude_not_found: "`claude` not found" };
+const signInReading = (reading: string): string => WORKSPACE_SIGN_IN_READINGS[reading] ?? reading;
+/** One line for a sign-in that is not known, with why. */
+function workspaceSignInNotKnownLine(report: AgentBillingReport): string {
+  return `Sign-in for ${report.agent} is not known: ${WORKSPACE_SIGN_IN_WHY[report.why ?? "not_recognized"]}`;
+}
+/**
+ * What the last push that read the sign-ins read, part by part, and what Workspace last accepted. Words and instants
+ * from this machine's private record: status runs nothing and asks Claude Code nothing.
+ */
+function workspaceSignInReportLines(signIn: WorkspaceSignIn, now: string): string[] {
+  const accepted = signIn.accepted;
+  const lines = (signIn.reports ?? []).flatMap(report => {
+    const parts = report.agent === "claude_code" ? ` (with no terminal: ${signInReading(report.standing ?? "claude_not_found")}; in a terminal: ${report.terminal
+      ? `${signInReading(report.terminal.reading)}, read ${report.terminal.at}` : "not read yet"})` : "";
+    return [report.billing === "not_known" ? `Sign-in last read for ${report.agent}: not known at ${report.at}${parts}. ${workspaceSignInNotKnownLine(report)}`
+      : `Sign-in last read for ${report.agent}: ${report.billing} at ${report.at}${parts}`];
+  });
+  const terminal = signIn.kept?.terminal;
+  const age = terminal ? Math.floor((Date.parse(now) - Date.parse(terminal.at)) / 86400000) : 0;
+  const stale = terminal && age > CLAUDE_TERMINAL_READING_MAX_AGE_DAYS
+    ? [`What a terminal gets for claude_code was read ${age} days ago, past the ${CLAUDE_TERMINAL_READING_MAX_AGE_DAYS} days daily sync reuses it for, so the next push reads it as not known. Run npx aibill@latest workspace push in a terminal to read it again.`] : [];
+  const sent = (["claude_code", "codex"] as const).flatMap(agent => {
+    const last = accepted?.[agent];
+    return last ? [`Sign-in last accepted by Workspace for ${agent}: ${last.billing} at ${last.sentAt}`] : [];
+  });
+  return [...lines, ...stale, ...sent];
+}
+
 /**
  * A tier the Workspace accepted and this push cannot replace: the only signal there is at either
  * end, since nothing is sent for it. It speaks of the seat plan, not the fact: a plan set from the fact
@@ -1814,6 +1864,8 @@ function workspaceDailyConsentLines(includePlanTier: boolean): string[] {
   return ["Enable daily uploads without a per-batch prompt for this machine connection?",
     "Each run reads closed UTC days from this month and last month (within this machine's grant) across all repositories and sends one bounded batch of supported local facts. Each fact carries a UTC day, the agent (Claude Code or Codex), the model, the project name, a hashed folder reference, hashed session identities, a session count and token counts; never prompts, full paths, raw session IDs or costs.",
     includePlanTier ? "Subscription-tier facts are included only after Workspace announces support; no account token or email is sent." : "Subscription-tier facts are excluded from this schedule.",
+    includePlanTier ? "So is how each coding agent is signed in, once Workspace announces support: one word per agent (subscription, api_key, cloud_or_gateway or not_known). For Claude Code each run asks `claude auth status` and keeps that one word; no key, token, account or email is read into it or sent."
+      : "How each coding agent is signed in is excluded from this schedule too.",
     "A private copy of this installed CLI and a 09:17 local-time job will be kept on this machine. A run whose answer is lost sends that same batch again on the next run; a batch Workspace refuses waits for a terminal; and if Workspace refuses this machine, daily sync turns itself off. Run setup again after CLI or Node updates.",
     "Remove anytime: npx aibill@latest workspace push --schedule none. Enable daily sync? [y/N] "];
 }
@@ -1871,7 +1923,11 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
         `Subscription tier facts: ${status.capabilities.agentPlanFacts
           ? `announced by this Workspace; sent beside changed session facts, or alone when never accepted, changed or over ${WORKSPACE_PLAN_REFRESH_DAYS} days old, unless ${AGENT_PLAN_TIER_OPT_OUT} is set`
           : "off until an accepted push announces them; none are read or sent"}`,
-        ...workspaceTierReportLines(status.agentPlansAccepted), ...locked,
+        ...workspaceTierReportLines(status.agentPlansAccepted),
+        `Sign-in observations: ${status.signIn.announced
+          ? `announced by this Workspace; one word per coding agent (subscription, api_key, cloud_or_gateway or not_known), sent beside session facts once Workspace has accepted that word from this machine, or alone the first time, when it changes or over ${WORKSPACE_PLAN_REFRESH_DAYS} days old, unless ${AGENT_PLAN_TIER_OPT_OUT} is set`
+          : "off until an accepted push announces them; no sign-in is read and none is sent"}`,
+        ...workspaceSignInReportLines(status.signIn, runtime.workspaceNow ?? workspaceClock.now()), ...locked,
         await workspaceScheduleStatus(runtime.homeDirectory, runtime.workspaceNow ?? workspaceClock.now(), runtime.workspaceScheduleOptions),
         "Status reads local pairing state only; it does not confirm current server grant authority."].join("\n"));
     }
@@ -2004,8 +2060,20 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     const planFactsOptOut = Boolean(process.env[AGENT_PLAN_TIER_OPT_OUT]) || Boolean(schedule && !schedule.includePlanTier);
     const readPlans = (at: string) => () => readAgentPlanFacts({ now: at, home: runtime.homeDirectory,
       claudeConfigPath: process.env.AI_SPEND_CLAUDE_CONFIG, codexAuthPath: process.env.AI_SPEND_CODEX_AUTH });
-    const planOnly = (coverage: WorkspaceAggregate | undefined) => coverage?.facts.length === 0 && Boolean(coverage.agentPlanFacts?.length);
+    // How each coding agent is signed in, one word per agent: read only once this Workspace has announced it takes the
+    // observation, under the same opt-out as the tier. The terminal reading is taken only when a person runs this push
+    // in their terminal; a scheduled run reuses what that kept and starts no shell.
+    const readSignIns = (at: string) => (kept: KeptClaudeSignIn | undefined) => readAgentBillingFacts({ now: at, home: runtime.homeDirectory,
+      codexAuthPath: process.env.AI_SPEND_CODEX_AUTH, terminal: runtime.interactive === true && !args.workspaceScheduled, kept, ...runtime.workspaceSignIn });
+    const hasTier = (coverage: WorkspaceAggregate | undefined) => Boolean(coverage?.agentPlanFacts?.length);
+    const hasSignIn = (coverage: WorkspaceAggregate | undefined) => Boolean(coverage?.agentBillingFacts?.length);
+    /** A batch of the machine's own facts and no session fact: the tier, the sign-in observation, or both. */
+    const planOnly = (coverage: WorkspaceAggregate | undefined) => coverage?.facts.length === 0 && (hasTier(coverage) || hasSignIn(coverage));
     const tierNames = (coverage: WorkspaceAggregate | undefined) => (coverage?.agentPlanFacts ?? []).map(fact => `${fact.agent} (${fact.tier})`).join(", ");
+    const signInNames = (coverage: WorkspaceAggregate | undefined) => (coverage?.agentBillingFacts ?? []).map(fact => `${fact.agent} (${fact.billing})`).join(", ");
+    /** What such a batch holds, in the words the tier alone has always used. */
+    const ownNoun = (coverage: WorkspaceAggregate | undefined) => hasSignIn(coverage) ? hasTier(coverage) ? "subscription tier and sign-in" : "sign-in observation" : "subscription tier";
+    const signInNotKnown = (coverage: WorkspaceAggregate | undefined) => (coverage?.agentBillingReports ?? []).filter(report => report.billing === "not_known").map(workspaceSignInNotKnownLine);
     const exact = (fact: unknown) => workspaceCanonicalJson(fact as never);
     /**
      * The session facts one yes covered beyond the batch it showed, exactly as the preview listed them. A terminal push
@@ -2028,9 +2096,11 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       const inBatch = new Set(coverage.factsWaiting && !retained ? (JSON.parse(payload) as WorkspaceEnvelope).facts.map(exact) : []);
       const later: WorkspaceFact[] = inBatch.size ? coverage.facts.filter(fact => !inBatch.has(exact(fact))) : [];
       const approved = await consent([...lead,
-      planOnly(coverage) ? "Exact outgoing subscription tier facts (no session facts, prompts, paths, session IDs, or amounts):"
+      planOnly(coverage) ? `Exact outgoing ${ownNoun(coverage)} facts (no session facts, prompts, paths, session IDs, or amounts):`
         : "Exact outgoing local facts (no prompts, paths, session IDs, or amounts):", payload,
-      planOnly(coverage) ? "This batch carries only the subscription tier, so Workspace can cost this machine's sessions at the plan that ran them."
+      planOnly(coverage) ? hasSignIn(coverage)
+        ? `This batch carries only ${hasTier(coverage) ? "the subscription tier and " : ""}how each coding agent on this machine is signed in, so Workspace can tell sessions on a subscription from sessions paid by the token.`
+        : "This batch carries only the subscription tier, so Workspace can cost this machine's sessions at the plan that ran them."
         : `Excluded calls: ${coverage.excludedCalls}. Missing token components in this batch: ${coverage.incompleteComponents}.`,
       ...(later.length ? [`That batch holds ${coverage.facts.length - later.length} of ${coverage.facts.length} changed local session facts: one batch carries at most 256 facts and 262,144 bytes, oldest days first.`,
         `A yes also sends the other ${later.length}, in further batches of this same command. Each is signed like the batch above and holds only facts from this exact list:`,
@@ -2041,6 +2111,10 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       ...(coverage.agentPlanFacts?.length && planFactsOptOut && retained
         ? ["The retained batch keeps the subscription tier facts it was signed with; the opt-out applies from the next new batch."]
         : []),
+      ...(hasSignIn(coverage)
+        ? [`Sign-in observation included for ${signInNames(coverage)}: five fields each (kind, agent, one of four words, where it was read, when), no key, token, account or email.${planFactsOptOut || retained ? "" : ` Set ${AGENT_PLAN_TIER_OPT_OUT}=1 to leave it out.`}`]
+        : []),
+      ...(retained ? [] : signInNotKnown(coverage)),
       ...(representedUnknowns && !planOnly(coverage) ? [`${representedUnknowns} incomplete local usage records are represented by unknown token values, never zero.`] : []),
       ...(retained && planOnly(coverage) ? ["Answering no, or not answering, drops this batch, and the next workspace push goes on without it."] : []),
       retained && status.pending?.state === "uncertain" ? "This retries only the identical retained signed batch with its original nonce. Send this exact batch again? [y/N] "
@@ -2051,8 +2125,14 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       return approved;
     };
     const tierAccepted = (coverage: WorkspaceAggregate | undefined) => `Workspace accepted the subscription tier for ${tierNames(coverage)}. This is a plan input, not a billed cost.`;
+    const signInAccepted = (coverage: WorkspaceAggregate | undefined) => `Workspace accepted the sign-in observation for ${signInNames(coverage)}. It says how this machine is signed in, not how any one session was paid.`;
+    /** What Workspace accepted of the machine's own facts in a batch, a line for each kind it held. */
+    const ownAccepted = (coverage: WorkspaceAggregate | undefined) => [...(hasTier(coverage) ? [tierAccepted(coverage)] : []), ...(hasSignIn(coverage) ? [signInAccepted(coverage)] : [])];
     const tierDeclined = `Subscription tier not sent. The next workspace push offers it again; set ${AGENT_PLAN_TIER_OPT_OUT}=1 to stop.`;
+    const ownDeclined = (coverage: WorkspaceAggregate | undefined) => hasSignIn(coverage)
+      ? `${hasTier(coverage) ? "Subscription tier and sign-in observation" : "Sign-in observation"} not sent. The next workspace push offers ${hasTier(coverage) ? "them" : "it"} again; set ${AGENT_PLAN_TIER_OPT_OUT}=1 to stop.` : tierDeclined;
     const tierRefused = "Workspace did not accept the subscription tier facts; they were dropped, not retained, and session pushes continue.";
+    const signInRefused = "Workspace did not accept the sign-in observation; it was dropped, not retained, and session pushes continue. None is read or sent again until an accepted push announces it.";
     const tierWaits = "Subscription tier: off until an accepted push announces it, so no sign-in file was read and none was sent. If this machine reports one Workspace accepts, it is offered right after that push, which needs session facts from a UTC day that has closed.";
     const tierKept = "If it had already reached the Workspace, the Workspace keeps that tier.";
     const expiredNotStored = "Workspace did not store it, so nothing was counted, and this machine dropped it.";
@@ -2111,7 +2191,7 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     const tierDropped = `Retained subscription tier batch dropped; nothing was sent. ${tierKept} The next workspace push sends any changed session facts and offers the tier again; set ${AGENT_PLAN_TIER_OPT_OUT}=1 to stop.`;
     const tierOptedOut = `Retained subscription tier batch dropped because ${AGENT_PLAN_TIER_OPT_OUT} is set. ${tierKept}`;
     const unknownOutcome = (coverage: WorkspaceAggregate | undefined, refusedMachine?: true) => [...(planOnly(coverage)
-      ? [`Push outcome is unknown. The exact signed subscription tier batch is retained. Run npx aibill@latest workspace push: yes resends this exact batch, no drops it, and ${AGENT_PLAN_TIER_OPT_OUT}=1 drops it without asking. Session facts wait only until then.`]
+      ? [`Push outcome is unknown. The exact signed ${ownNoun(coverage)} batch is retained. Run npx aibill@latest workspace push: yes resends this exact batch, no drops it, and ${AGENT_PLAN_TIER_OPT_OUT}=1 drops it without asking. Session facts wait only until then.`]
       : ["Push outcome is unknown. The exact signed envelope is retained; run npx aibill@latest workspace push to review and explicitly retry this exact batch.",
         ...(coverage?.agentPlanFacts?.length
           ? [`It keeps the subscription tier facts it was signed with and is resent identically, with or without ${AGENT_PLAN_TIER_OPT_OUT}; the Workspace's replay receipt reconciles a batch it already holds.`]
@@ -2147,13 +2227,13 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
     };
     const prepared = await prepareWorkspacePush({ home: runtime.homeDirectory, calls: loaded?.calls ?? [], generatedAt: now,
       resolveRepositoryRoot: runtime.workspaceRepositoryRoot ?? resolveRepositoryRoot, planFactsOptOut,
-      readAgentPlanFacts: readPlans(now), confirm: confirmBatch(retainedBatch, heldExpired ? [...heldDroppedLines(now), "This is a new batch:"] : []) });
+      readAgentPlanFacts: readPlans(now), readAgentBillingFacts: readSignIns(now), confirm: confirmBatch(retainedBatch, heldExpired ? [...heldDroppedLines(now), "This is a new batch:"] : []) });
     const settled = (result: CliResult): CliResult => withUnreportedTiers(result, prepared.coverage);
     if (prepared.state === "unchanged") return settled(ok([...(heldExpired ? heldDroppedLines(now) : []), "No changed eligible local session facts to push.",
-      ...(prepared.coverage?.tierAwaitsAnnouncement ? [tierWaits] : [])].join("\n")));
+      ...(prepared.coverage?.tierAwaitsAnnouncement ? [tierWaits] : []), ...signInNotKnown(prepared.coverage)].join("\n")));
     if (prepared.state === "cancelled") return settled(args.workspaceScheduled && retainedBatch
       ? fail("Daily sync stopped for a retained batch that no scheduled run sent. Run npx aibill@latest workspace push in a terminal to review it; nothing was read or sent.")
-      : ok(planOnly(prepared.coverage) ? tierDeclined : "Not sent."));
+      : ok(planOnly(prepared.coverage) ? ownDeclined(prepared.coverage) : "Not sent."));
     // A no ends the command, like any no. The opt-out asked nothing, so the push goes on: nothing is retained now, so this runs once.
     if (prepared.state === "dropped") {
       if (!planFactsOptOut) return ok(tierDropped);
@@ -2178,11 +2258,15 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       // Right after pairing this is the expected answer to an early yes: the pairing stands and the first push is still to do.
       return settled(args.workspaceAfterConnect ? ok(words) : fail(words));
     }
-    if (sent.state === "refused") return settled(sent.planOnlyDropped ? ok(sent.expiredSignedAt ? tierExpiredRefused(sent.expiredSignedAt) : tierRefused)
+    if (sent.state === "refused") return settled(sent.planOnlyDropped ? ok(sent.billingDropped
+      ? [...(hasTier(prepared.coverage) ? [tierRefused] : []), signInRefused, ...(sent.expiredSignedAt && signedUnder10Minutes(sent.expiredSignedAt, runtime.workspaceNow ?? workspaceClock.now()) ? [clockOff] : [])].join("\n")
+      : sent.expiredSignedAt ? tierExpiredRefused(sent.expiredSignedAt) : tierRefused)
       : sent.expiredSignedAt ? fail(expiredRefused(sent.expiredSignedAt, sent.expiredSessionDays ?? []))
         : fail("Workspace refused this batch. Its exact envelope and refusal are retained; no new nonce was created."));
     if (sent.state === "unconfirmed") return settled(fail(unknownOutcome(prepared.coverage, sent.authorityRefused)));
     let sessionFacts = sent.sessionFactCount ?? 0, batches = 1, announced = Boolean(sent.capabilityAnnounced);
+    // A sign-in word Workspace has not accepted from this machine yet goes in its own batch after this one, and so does the first one after it announces the kind.
+    let signInFollows = Boolean(sent.billingAnnounced) || Boolean(prepared.coverage?.agentBillingAlone);
     let waiting = prepared.coverage?.factsWaiting ?? 0, partDay = prepared.coverage?.partDay, stopped: string | undefined;
     // The rest of what the one yes covered. Each batch is built from the same reading against the ledger the last ACCEPT
     // moved, signed at its own time, and sent only if every fact in it is one the preview listed. Tier facts ride in
@@ -2198,7 +2282,7 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
         if (next.state !== "prepared") { stopped = "The facts that wait no longer match the preview you approved, so they were not sent under that yes."; break; }
         const more = await sendWorkspacePending({ home: runtime.homeDirectory, transport: runtime.workspaceTransport, firstSend: true });
         if (more.state === "accepted") {
-          sessionFacts += more.sessionFactCount ?? 0; batches++; announced ||= Boolean(more.capabilityAnnounced);
+          sessionFacts += more.sessionFactCount ?? 0; batches++; announced ||= Boolean(more.capabilityAnnounced); signInFollows ||= Boolean(more.billingAnnounced);
           waiting = next.coverage?.factsWaiting ?? 0; partDay = next.coverage?.partDay;
         } else stopped = more.state === "unconfirmed" ? unknownOutcome(next.coverage, more.authorityRefused)
           : more.authorityRefused ? sharingRefused(false)
@@ -2207,26 +2291,29 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
       } catch { stopped = "A later batch stopped safely. Local state was not reset; run npx aibill@latest workspace status, then npx aibill@latest workspace push."; }
     }
     const accepted = [...(sessionFacts ? [`Workspace accepted ${sessionFacts} local session facts${batches > 1 ? ` in ${batches} batches` : ""}. These are attribution inputs, not billed costs.`] : []),
-      ...(prepared.coverage?.agentPlanFacts?.length ? [tierAccepted(prepared.coverage)] : []),
+      ...ownAccepted(prepared.coverage), ...signInNotKnown(prepared.coverage),
       ...(waiting ? [`${waiting} more changed local session facts wait. Run npx aibill@latest workspace push to preview them.${partDay
         ? ` Until they land, Workspace reads only part of ${partDay}.` : ""}`] : [])].join("\n");
     if (stopped) return settled({ exitCode: 1, stdout: accepted, stderr: stopped });
-    if (!announced || planFactsOptOut) return withDailySync(settled(ok(accepted)));
+    if (!announced && !signInFollows || planFactsOptOut) return withDailySync(settled(ok(accepted)));
     // The ACCEPT that first announced the capability: the tier goes in this same command, in its
-    // own previewed batch, and whatever happens to it the accepted line above stays true.
+    // own previewed batch, and whatever happens to it the accepted line above stays true. So does
+    // a sign-in observation that has to go alone.
     try {
       const at = runtime.workspaceNow ?? workspaceClock.now();
-      const followUp = await prepareWorkspacePlanFacts({ home: runtime.homeDirectory, generatedAt: at, planFactsOptOut, readAgentPlanFacts: readPlans(at),
-        confirm: confirmBatch(false, ["Workspace accepted that batch and announced it takes subscription tier facts. One more batch to review:"]) });
-      if (followUp.state === "unchanged") return withDailySync(withUnreportedTiers(ok(accepted), followUp.coverage));
-      if (followUp.state === "cancelled") return withDailySync(withUnreportedTiers(ok(`${accepted}\n${tierDeclined}`), followUp.coverage));
+      const followUp = await prepareWorkspacePlanFacts({ home: runtime.homeDirectory, generatedAt: at, planFactsOptOut, readAgentPlanFacts: readPlans(at), readAgentBillingFacts: readSignIns(at),
+        confirm: confirmBatch(false, [announced ? "Workspace accepted that batch and announced it takes subscription tier facts. One more batch to review:"
+          : "Workspace accepted that batch. One more batch to review, with how this machine's coding agents are signed in:"]) });
+      const unread = signInNotKnown(followUp.coverage).filter(line => !accepted.includes(line));
+      if (followUp.state === "unchanged") return withDailySync(withUnreportedTiers(ok([accepted, ...unread].join("\n")), followUp.coverage));
+      if (followUp.state === "cancelled") return withDailySync(withUnreportedTiers(ok(`${accepted}\n${ownDeclined(followUp.coverage)}`), followUp.coverage));
       const tier = await sendWorkspacePending({ home: runtime.homeDirectory, transport: runtime.workspaceTransport });
       if (args.workspaceScheduled && tier.authorityRefused) return withUnreportedTiers({ exitCode: 1, stdout: accepted, stderr: await scheduleRefused() }, followUp.coverage);
-      return withDailySync(withUnreportedTiers(tier.state === "accepted" ? ok(`${accepted}\n${tierAccepted(followUp.coverage)}`)
-        : tier.state === "refused" ? ok(`${accepted}\n${tierRefused}`)
+      return withDailySync(withUnreportedTiers(tier.state === "accepted" ? ok([accepted, ...ownAccepted(followUp.coverage), ...unread].join("\n"))
+        : tier.state === "refused" ? ok([accepted, ...(hasTier(followUp.coverage) ? [tierRefused] : []), ...(tier.billingDropped ? [signInRefused] : [])].join("\n"))
           : { exitCode: 1, stdout: accepted, stderr: unknownOutcome(followUp.coverage, tier.authorityRefused) }, followUp.coverage));
     } catch {
-      return { exitCode: 1, stdout: accepted, stderr: "The subscription tier batch stopped safely. Local state was not reset; run npx aibill@latest workspace status, then npx aibill@latest workspace push." };
+      return { exitCode: 1, stdout: accepted, stderr: `The ${announced ? "subscription tier" : "sign-in observation"} batch stopped safely. Local state was not reset; run npx aibill@latest workspace status, then npx aibill@latest workspace push.` };
     }
   } catch (error) {
     // Never echo remote payloads, raw argument bundles, tokens or filesystem contents.

@@ -54,7 +54,7 @@ does not need to stay open for later pushes while the machine’s grant and
 sharing consent remain valid. Shared facts include eligible
 Claude Code/Codex sessions, tokens and project labels where available, plus
 hashed identities and the subscription tier each agent is signed in with
-(`AIBILL_NO_PLAN_TIER=1` leaves the tier out); they exclude raw prompts,
+(`AIBILL_NO_PLAN_TIER=1` leaves the tier and the sign-in observation out); they exclude raw prompts,
 transcript contents, full paths, raw session IDs, dollar amounts, credential tokens and
 account identities. Local provider records are not uploaded.
 Hosted provider connections are set up separately.
