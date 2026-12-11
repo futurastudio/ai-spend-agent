@@ -5,7 +5,8 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { request as httpsRequest } from "node:https";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { AGENT_PLAN_FACT_SOURCES, AGENT_PLAN_TIER_IDS, dedupeCumulativeSessionCalls, type AgentPlanFact, type LocalAgentCall } from "@agent-finops/core";
+import { AGENT_BILLING_REASONS, AGENT_BILLING_SOURCES, AGENT_BILLING_VALUES, AGENT_PLAN_FACT_SOURCES, AGENT_PLAN_TIER_IDS, dedupeCumulativeSessionCalls,
+  type AgentBillingFact, type AgentBillingReading, type AgentBillingReport, type AgentBillingValue, type AgentPlanFact, type KeptClaudeSignIn, type LocalAgentCall } from "@agent-finops/core";
 import { previewWorkspaceEnrollmentProject, validateWorkspaceEnrollmentProject, WorkspaceEnrollmentProjectError, type WorkspaceEnrollmentProject, type WorkspaceEnrollmentProjectPreview } from "./workspaceEnrollmentProject.js";
 
 export const WORKSPACE_ORIGIN = "https://app.asktilden.com";
@@ -14,6 +15,7 @@ const MAX_BYTES = 262144;
 const MAX_STATE_BYTES = 8 * 1024 * 1024;
 const MAX_FACTS = 256;
 const STATE_FILE = "workspace-device.json";
+const SIGN_IN_FILE = "workspace-sign-in.json";
 const LOCK_FILE = ".workspace-device.lock";
 const LOCK_RECLAIM_GATE = ".workspace-device.lock.reclaim";
 const MAX_FACT_SESSIONS = 1024;
@@ -36,8 +38,18 @@ export type WorkspaceFact = {
  * observation replaces the earlier one.
  */
 export type WorkspaceAgentPlanFact = AgentPlanFact;
+/**
+ * How one coding agent on this machine is signed in, read by core's sign-in reader: one of four words, where it was
+ * read and when. Sent once the Workspace has announced it accepts the kind: beside session facts when the Workspace has
+ * accepted that word from this machine before, and alone the first time, when it changed, or when it is due again. The
+ * Workspace keys it `agent_billing:<device>:<agent>` and keeps runs of one reading with their first and latest instant.
+ * It is not part of any session fact: `apiKeyRef` stays null on every one, so no session fact's key changes.
+ */
+export type WorkspaceAgentBillingFact = AgentBillingFact;
 /** What the Workspace accepts, as the header on its last ACCEPT announced it; absent until the first accepted push. */
 export type WorkspaceCapabilities = { agentPlanFacts: boolean };
+/** What one ACCEPT's header announced: the tier, and beside it the sign-in observation when the Workspace takes it. */
+export type WorkspaceAnnounced = WorkspaceCapabilities & { agentBillingFacts?: true };
 /** What the Workspace last accepted for one agent's tier, and when. Written only on an ACCEPT; ids and an instant, no other data. */
 export type WorkspaceAcceptedPlan = { tier: WorkspaceAgentPlanFact["tier"]; tierRaw: string; sentAt: string };
 export type WorkspaceAcceptedPlans = Partial<Record<WorkspaceAgentPlanFact["agent"], WorkspaceAcceptedPlan>>;
@@ -47,7 +59,29 @@ export type WorkspaceAcceptedPlans = Partial<Record<WorkspaceAgentPlanFact["agen
  * The device policy's retention runs longer than this, so a machine that keeps pushing keeps its tier readable.
  */
 export const WORKSPACE_PLAN_REFRESH_DAYS = 14;
-export type WorkspaceEnvelopeFact = WorkspaceFact | WorkspaceAgentPlanFact;
+/**
+ * What the Workspace last accepted for one agent's sign-in, when, and every word it has accepted from this machine for
+ * that agent. A word it has accepted may ride beside session facts; a word it has not goes alone first, so a refusal can
+ * never hold session facts back. Written only on an ACCEPT; words and an instant, no other data.
+ */
+export type WorkspaceAcceptedBilling = { billing: AgentBillingValue; sentAt: string; words: AgentBillingValue[] };
+export type WorkspaceAcceptedBillings = Partial<Record<WorkspaceAgentBillingFact["agent"], WorkspaceAcceptedBilling>>;
+/**
+ * Everything this machine keeps about the sign-in observation, in `~/.aibill/workspace-sign-in.json`, a private file
+ * of its own beside the pairing record. The pairing record gains no key for it, so a CLI before this one (the copy a
+ * daily sync keeps, a stale npx cache) reads that record as before and simply sends no observation.
+ *
+ *  - `announced`: the last ACCEPT said the Workspace takes sign-in observations. Nothing is read or run without it.
+ *  - `accepted`: what the Workspace last accepted for each agent.
+ *  - `kept`: for Claude Code, what a person's terminal gave and where `claude` was found, which the daily sync reuses.
+ *  - `reports`: what the last push read each agent as, for `workspace status`.
+ *
+ * Words, instants and one local path. It is bound to the device key, so a new pairing starts it again. It holds no
+ * authority: an unreadable one is read as empty, never as an error. Stays on this machine and is never sent.
+ */
+export type WorkspaceSignIn = { announced: boolean; accepted?: WorkspaceAcceptedBillings; kept?: KeptClaudeSignIn; reports?: AgentBillingReport[] };
+type WorkspaceSignInRecord = WorkspaceSignIn & { version: 1; deviceKeyId: string };
+export type WorkspaceEnvelopeFact = WorkspaceFact | WorkspaceAgentPlanFact | WorkspaceAgentBillingFact;
 export type WorkspaceFactState = Record<string, { revision: string; contentHash: string }>;
 /**
  * The project names each folder's session facts went out under, last used last, keyed by directory ref. The ledger holds
@@ -115,6 +149,12 @@ export type WorkspaceAggregate = {
   unreportedPlans?: WorkspaceUnreportedPlan[];
   /** A push with nothing to send, to a Workspace that has not announced plan facts: nothing else says the tier is off. Reads nothing, so it cannot know whether this machine has a tier to offer. */
   tierAwaitsAnnouncement?: true;
+  /** Sign-in observations prepared beside the session facts or the tier (or signed into a retained batch). */
+  agentBillingFacts?: WorkspaceAgentBillingFact[];
+  /** A sign-in word the Workspace has not accepted from this machine yet was read: it goes in its own batch, after this one. */
+  agentBillingAlone?: true;
+  /** What this push read the sign-ins as, with why where one is not known; for the words the push prints. */
+  agentBillingReports?: AgentBillingReport[];
 };
 
 export function workspaceCanonicalJson(value: Json): string {
@@ -144,15 +184,24 @@ export function workspaceFactContentHash(fact: WorkspaceFact): string {
 export function isWorkspaceAgentPlanFact(fact: WorkspaceEnvelopeFact): fact is WorkspaceAgentPlanFact {
   return "kind" in fact && fact.kind === "agent_plan";
 }
+export function isWorkspaceAgentBillingFact(fact: WorkspaceEnvelopeFact): fact is WorkspaceAgentBillingFact {
+  return "kind" in fact && fact.kind === "agent_billing";
+}
+/** A session fact carries no `kind`: every fact of the machine's own does, and a later kind sits beside these. */
 export function isWorkspaceSessionFact(fact: WorkspaceEnvelopeFact): fact is WorkspaceFact {
-  return !isWorkspaceAgentPlanFact(fact);
+  return !("kind" in fact);
 }
 /** The key the Workspace stores a plan fact under; the device is the key the push already signs with. */
 export function workspaceAgentPlanFactKey(fact: WorkspaceAgentPlanFact, deviceKeyId: string): string {
   return `agent_plan:${deviceKeyId}:${fact.agent}`;
 }
+/** The key the Workspace stores a sign-in observation under: the device key and the agent, as for the tier. */
+export function workspaceAgentBillingFactKey(fact: WorkspaceAgentBillingFact, deviceKeyId: string): string {
+  return `agent_billing:${deviceKeyId}:${fact.agent}`;
+}
 function envelopeFactKey(fact: WorkspaceEnvelopeFact, deviceKeyId: string): string {
-  return isWorkspaceAgentPlanFact(fact) ? workspaceAgentPlanFactKey(fact, deviceKeyId) : workspaceFactKey(fact);
+  return isWorkspaceAgentPlanFact(fact) ? workspaceAgentPlanFactKey(fact, deviceKeyId)
+    : isWorkspaceAgentBillingFact(fact) ? workspaceAgentBillingFactKey(fact, deviceKeyId) : workspaceFactKey(fact);
 }
 function utcDay(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) || !Number.isFinite(Date.parse(value)))
@@ -442,8 +491,68 @@ function validateAgentPlanFact(fact: WorkspaceAgentPlanFact): void {
   utcDay(fact.observedAt);
   if (fact.activeUntil !== null) utcDay(fact.activeUntil);
 }
+const BILLING_VALUES = new Set<string>(AGENT_BILLING_VALUES), BILLING_REASONS = new Set<string>(AGENT_BILLING_REASONS);
+const BILLING_READINGS = new Set<string>([...AGENT_BILLING_VALUES.filter(value => value !== "not_known"), "no_sign_in", "not_recognized", "no_answer", "claude_not_found"]);
+/** Exactly the five keys, one of four words, and the one source this CLI reads that agent from: never free text. */
+function validateAgentBillingFact(fact: WorkspaceAgentBillingFact): void {
+  exactKeys(fact, ["kind", "agent", "billing", "source", "observedAt"]);
+  if (fact.kind !== "agent_billing" || !["claude_code", "codex"].includes(fact.agent)
+    || typeof fact.billing !== "string" || !BILLING_VALUES.has(fact.billing)
+    || fact.source !== AGENT_BILLING_SOURCES[fact.agent] || typeof fact.observedAt !== "string"
+    // The Workspace takes a cloud provider or a gateway from Claude Code's own answer only: no Codex source shows one.
+    || fact.agent === "codex" && fact.billing === "cloud_or_gateway")
+    throw Error("Workspace sign-in observation shape is invalid.");
+  utcDay(fact.observedAt);
+}
 function validateEnvelopeFact(fact: WorkspaceEnvelopeFact): void {
-  if (isWorkspaceAgentPlanFact(fact)) validateAgentPlanFact(fact); else validateFact(fact);
+  if (isWorkspaceAgentPlanFact(fact)) validateAgentPlanFact(fact);
+  else if (isWorkspaceAgentBillingFact(fact)) validateAgentBillingFact(fact);
+  else validateFact(fact);
+}
+function validateAcceptedBillings(accepted: WorkspaceAcceptedBillings): void {
+  exactKeys(accepted, [], ["claude_code", "codex"]);
+  for (const last of Object.values(accepted)) {
+    exactKeys(last, ["billing", "sentAt", "words"]);
+    if (typeof last.billing !== "string" || !BILLING_VALUES.has(last.billing) || typeof last.sentAt !== "string" || !Array.isArray(last.words)
+      || last.words.length > BILLING_VALUES.size || new Set(last.words).size !== last.words.length
+      || last.words.some(word => typeof word !== "string" || !BILLING_VALUES.has(word)) || !last.words.includes(last.billing))
+      throw Error("Workspace accepted sign-in state is invalid.");
+    utcDay(last.sentAt);
+  }
+}
+function validateSignIn(signIn: WorkspaceSignInRecord): void {
+  exactKeys(signIn, ["version", "deviceKeyId", "announced"], ["accepted", "kept", "reports"]);
+  const invalid = () => Error("Workspace sign-in state is invalid.");
+  if (signIn.version !== 1 || !REF.test(String(signIn.deviceKeyId)) || typeof signIn.announced !== "boolean") throw invalid();
+  if (signIn.accepted !== undefined) validateAcceptedBillings(signIn.accepted);
+  const word = (value: unknown) => typeof value === "string" && value !== "not_known" && BILLING_VALUES.has(value);
+  if (signIn.kept !== undefined) {
+    exactKeys(signIn.kept, [], ["path", "terminal", "standing"]);
+    if (signIn.kept.standing !== undefined && signIn.kept.standing !== "no_sign_in" && !word(signIn.kept.standing)) throw invalid();
+    if (signIn.kept.path !== undefined && (typeof signIn.kept.path !== "string" || !isAbsolute(signIn.kept.path) || signIn.kept.path.length > 4096)) throw invalid();
+    const terminal = signIn.kept.terminal;
+    if (terminal !== undefined) {
+      exactKeys(terminal, ["state", "at"], ["word"]);
+      if (terminal.state === "word" ? !word(terminal.word) : !["no_sign_in", "not_recognized"].includes(String(terminal.state)) || "word" in terminal) throw invalid();
+      if (typeof terminal.at !== "string") throw invalid();
+      utcDay(terminal.at);
+    }
+  }
+  if (signIn.reports !== undefined) {
+    if (!Array.isArray(signIn.reports) || signIn.reports.length > 2 || new Set(signIn.reports.map(report => report?.agent)).size !== signIn.reports.length) throw invalid();
+    for (const report of signIn.reports) {
+      exactKeys(report, ["agent", "billing", "at"], ["why", "standing", "terminal"]);
+      if (!["claude_code", "codex"].includes(report.agent) || typeof report.billing !== "string" || !BILLING_VALUES.has(report.billing) || typeof report.at !== "string"
+        || (report.why !== undefined) !== (report.billing === "not_known") || report.why !== undefined && !BILLING_REASONS.has(String(report.why))
+        || report.standing !== undefined && !BILLING_READINGS.has(String(report.standing))) throw invalid();
+      utcDay(report.at);
+      if (report.terminal !== undefined) {
+        exactKeys(report.terminal, ["reading", "at"]);
+        if (!BILLING_READINGS.has(String(report.terminal.reading)) || typeof report.terminal.at !== "string") throw invalid();
+        utcDay(report.terminal.at);
+      }
+    }
+  }
 }
 function validateAcceptedPlans(plans: WorkspaceAcceptedPlans): void {
   exactKeys(plans, [], ["claude_code", "codex"]);
@@ -536,7 +645,7 @@ export function buildWorkspaceEnvelope(device: WorkspaceDevice, facts: Workspace
  * A batch's ids and signature have fixed lengths, so the bytes counted here are the bytes sent, and any one fact fits: a
  * fact's session identities are bounded far below this.
  */
-function sessionFactsThatFit(device: WorkspaceDevice, facts: readonly WorkspaceFact[], plans: WorkspaceAgentPlanFact[], generatedAt: string): { fitted: WorkspaceFact[]; partDay?: string } {
+function sessionFactsThatFit(device: WorkspaceDevice, facts: readonly WorkspaceFact[], plans: (WorkspaceAgentPlanFact | WorkspaceAgentBillingFact)[], generatedAt: string): { fitted: WorkspaceFact[]; partDay?: string } {
   const ordered = [...facts].sort((a, b) => a.day.localeCompare(b.day));
   let size = Buffer.byteLength(workspaceCanonicalJson(signWorkspaceEnvelope(device, plans, generatedAt)));
   const room: WorkspaceFact[] = [];
@@ -615,6 +724,34 @@ async function readState(path: string): Promise<WorkspaceState | null> {
 }
 async function atomicState(path: string, state: WorkspaceState): Promise<void> {
   return atomicPrivateJson(path, STATE_FILE, state as unknown as Json);
+}
+/**
+ * The sign-in record for this pairing. A file that is absent, not private, not this CLI's shape, or written for
+ * another device key reads as empty: nothing was announced, nothing accepted, nothing kept. It is never an error,
+ * because nothing rests on it but whether an observation is offered.
+ */
+async function readSignIn(path: string, deviceKeyId: string): Promise<WorkspaceSignIn> {
+  const empty: WorkspaceSignIn = { announced: false };
+  let file;
+  try { file = await open(join(path, SIGN_IN_FILE), constants.O_RDONLY | noFollow); } catch { return empty; }
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.mode & 0o077 || info.size > 65536 || process.getuid && info.uid !== process.getuid()) return empty;
+    const record = JSON.parse(await file.readFile("utf8")) as WorkspaceSignInRecord;
+    validateSignIn(record);
+    if (record.deviceKeyId !== deviceKeyId) return empty;
+    const { version: _version, deviceKeyId: _device, ...signIn } = record;
+    return signIn;
+  } catch { return empty; }
+  finally { await file.close(); }
+}
+/** Written under the pairing record's lock. A record that would not read back is not written. */
+async function saveSignIn(path: string, deviceKeyId: string, signIn: WorkspaceSignIn): Promise<void> {
+  const record: WorkspaceSignInRecord = { version: 1, deviceKeyId, announced: signIn.announced,
+    ...(signIn.accepted && Object.keys(signIn.accepted).length ? { accepted: signIn.accepted } : {}),
+    ...(signIn.kept && Object.keys(signIn.kept).length ? { kept: signIn.kept } : {}), ...(signIn.reports?.length ? { reports: signIn.reports } : {}) };
+  validateSignIn(record);
+  await atomicPrivateJson(path, SIGN_IN_FILE, record as unknown as Json);
 }
 async function atomicPrivateJson(path: string, name: string, value: Json): Promise<void> {
   const serialized = `${workspaceCanonicalJson(value)}\n`;
@@ -720,6 +857,8 @@ export type WorkspaceStatus = { state: "not_connected" } | {
 } | {
   state: "connected"; origin: string; collectionNotBefore: string; authorityStartsAt: string; expiresAt: string; lastAcceptedAt: string | null; acknowledgedFacts: number;
   disconnect: "uncertain" | "revoked" | null; capabilities: WorkspaceCapabilities; agentPlansAccepted: WorkspaceAcceptedPlans;
+  /** What this machine keeps about the sign-in observation; `announced` is false until an accepted push says the Workspace takes it. */
+  signIn: WorkspaceSignIn;
   pending: null | { state: WorkspacePending["state"]; factCount: number; generatedAt: string; refusal: WorkspacePending["refusal"]; sessionFactDays: string[] };
 };
 /**
@@ -764,6 +903,7 @@ export async function workspaceStatus(home = homedir()): Promise<WorkspaceStatus
     authorityStartsAt: state.device.authorityStartsAt, expiresAt: state.device.expiresAt, lastAcceptedAt: state.lastAcceptedAt,
     acknowledgedFacts: Object.keys(state.facts).length, disconnect: state.disconnect?.state ?? null,
     capabilities: state.capabilities ?? { agentPlanFacts: false }, agentPlansAccepted: state.agentPlansAccepted ?? {},
+    signIn: await readSignIn(path, state.device.keyId),
     pending: state.pending ? { state: state.pending.state,
       factCount: state.pending.envelope.facts.length, generatedAt: state.pending.envelope.generatedAt, refusal: state.pending.refusal,
       sessionFactDays: sessionFactDays(state.pending.envelope) } : null };
@@ -845,7 +985,45 @@ type WorkspacePlanFactOptions = {
    * only the identical resend reconciles through the replay receipt.
    */
   planFactsOptOut?: boolean;
+  /**
+   * Reads how each coding agent on this machine is signed in, given what an earlier push from a terminal kept. Called
+   * only when the Workspace announced `agentBillingFacts` on its last ACCEPT, the opt-out is not set, and no batch is
+   * retained. Fails open: a reader that throws, or an observation this CLI would refuse to sign, sends none.
+   */
+  readAgentBillingFacts?: (kept: KeptClaudeSignIn | undefined) => Promise<AgentBillingReading>;
 };
+/**
+ * The sign-in observations this push may offer, and what Workspace has accepted of them. What a terminal read stays on
+ * this machine whatever becomes of the batch: the daily sync has no terminal to read it from, so it is saved at once.
+ */
+async function offerableBillingFacts(path: string, state: WorkspaceState, options: WorkspacePlanFactOptions):
+  Promise<{ facts: WorkspaceAgentBillingFact[]; reports: AgentBillingReport[]; accepted: WorkspaceAcceptedBillings | undefined }> {
+  const none = { facts: [], reports: [], accepted: undefined };
+  if (options.planFactsOptOut || !options.readAgentBillingFacts) return none;
+  const signIn = await readSignIn(path, state.device.keyId);
+  // Capability gating, as for the tier: a Workspace that has not announced agentBillingFacts gets none, and nothing is read or run for it.
+  if (!signIn.announced) return none;
+  let read: AgentBillingReading;
+  try { read = await options.readAgentBillingFacts(signIn.kept); } catch { return none; }
+  const facts = (["claude_code", "codex"] as const).flatMap(agent => read.facts.filter(fact => fact.agent === agent).slice(0, 1)).filter(fact => {
+    try { validateAgentBillingFact(fact); return true; } catch { return false; }
+  });
+  const next: WorkspaceSignIn = { ...signIn, kept: read.kept ?? signIn.kept, reports: [...read.reports] };
+  // A reading this CLI would not write is not kept, and what it read is still offered.
+  try { await saveSignIn(path, state.device.keyId, next); } catch { return { facts, reports: [], accepted: signIn.accepted }; }
+  return { facts, reports: next.reports ?? [], accepted: signIn.accepted };
+}
+/** A word the Workspace has accepted from this machine for that agent rides beside session facts; any other goes alone first. */
+function billingFactsThatRide(facts: readonly WorkspaceAgentBillingFact[], accepted: WorkspaceAcceptedBillings | undefined): WorkspaceAgentBillingFact[] {
+  return facts.filter(fact => accepted?.[fact.agent]?.words.includes(fact.billing));
+}
+/** Alone when never accepted, changed, or due again: a change is dated when it is seen, and a run of one reading stays inside the Workspace's retention. */
+function agentBillingFactsDue(facts: readonly WorkspaceAgentBillingFact[], accepted: WorkspaceAcceptedBillings | undefined, now: string): WorkspaceAgentBillingFact[] {
+  return facts.filter(fact => {
+    const last = accepted?.[fact.agent];
+    return !last || last.billing !== fact.billing || Date.parse(now) - Date.parse(last.sentAt) > WORKSPACE_PLAN_REFRESH_DAYS * 86400000;
+  });
+}
 /** A reader that threw says nothing about the seat, so it names no tier as no longer reported. */
 async function offerablePlanFacts(state: WorkspaceState, options: WorkspacePlanFactOptions): Promise<{ facts: WorkspaceAgentPlanFact[]; unreported: WorkspaceUnreportedPlan[] }> {
   // Capability gating: a Workspace that has not announced agentPlanFacts on an ACCEPT gets none, and no sign-in file is read for it.
@@ -888,15 +1066,20 @@ function agentPlanFactsDue(facts: readonly WorkspaceAgentPlanFact[], accepted: W
  * with no refusal a batch could be dropped on, so none is built: the push stops
  * before this at that point, and this holds for a follow-up that crosses the end.
  */
-async function offerPlanOnlyBatch(state: WorkspaceState, save: (state: WorkspaceState) => Promise<void>, coverage: WorkspaceAggregate,
+async function offerPlanOnlyBatch(path: string, state: WorkspaceState, save: (state: WorkspaceState) => Promise<void>, coverage: WorkspaceAggregate,
   options: WorkspacePlanFactOptions): Promise<{ state: "prepared" | "unchanged" | "cancelled"; coverage: WorkspaceAggregate }> {
   if (Date.parse(options.generatedAt) >= Date.parse(state.device.expiresAt)) return { state: "unchanged", coverage };
   if (state.capabilities?.agentPlanFacts !== true && !options.planFactsOptOut) coverage.tierAwaitsAnnouncement = true;
-  const { facts: plans, unreported } = await offerablePlanFacts(state, options);
+  const { facts: read, unreported } = await offerablePlanFacts(state, options);
   coverage.unreportedPlans = unreported;
-  if (!plans.length || !agentPlanFactsDue(plans, state.agentPlansAccepted, options.generatedAt)) return { state: "unchanged", coverage };
-  coverage.agentPlanFacts = plans;
-  const envelope = buildWorkspaceEnvelope(state.device, plans, options.generatedAt);
+  const plans = read.length && agentPlanFactsDue(read, state.agentPlansAccepted, options.generatedAt) ? read : [];
+  const signIn = await offerableBillingFacts(path, state, options);
+  if (signIn.reports.length) coverage.agentBillingReports = signIn.reports;
+  const billing = agentBillingFactsDue(signIn.facts, signIn.accepted, options.generatedAt);
+  if (!plans.length && !billing.length) return { state: "unchanged", coverage };
+  if (plans.length) coverage.agentPlanFacts = plans;
+  if (billing.length) coverage.agentBillingFacts = billing;
+  const envelope = buildWorkspaceEnvelope(state.device, [...plans, ...billing], options.generatedAt);
   if (!await options.confirm(workspaceCanonicalJson(envelope), coverage)) return { state: "cancelled", coverage };
   await save({ ...state, pending: { envelope, state: "ready", refusal: null } });
   return { state: "prepared", coverage };
@@ -906,9 +1089,9 @@ async function offerPlanOnlyBatch(state: WorkspaceState, save: (state: Workspace
  * reads no local logs, and leaves the state as it found it unless consent is given.
  */
 export async function prepareWorkspacePlanFacts(options: WorkspacePlanFactOptions & { home?: string }): Promise<{ state: "prepared" | "unchanged" | "cancelled"; coverage?: WorkspaceAggregate }> {
-  return withState(options.home ?? homedir(), async (state, save) => {
+  return withState(options.home ?? homedir(), async (state, save, path) => {
     if (!state || state.disconnect || state.pending) return { state: "unchanged" };
-    return offerPlanOnlyBatch(state, save, { facts: [], excludedCalls: 0, incompleteComponents: 0, reasons: [] }, options);
+    return offerPlanOnlyBatch(path, state, save, { facts: [], excludedCalls: 0, incompleteComponents: 0, reasons: [] }, options);
   });
 }
 
@@ -918,7 +1101,7 @@ export async function prepareWorkspacePush(options: WorkspacePlanFactOptions & {
   /** Finds a session folder's checkout; absent, facts keep the folder name. */
   resolveRepositoryRoot?: (directory: string) => string | undefined;
 }): Promise<{ state: "prepared" | "pending" | "unchanged" | "cancelled" | "dropped"; coverage?: WorkspaceAggregate }> {
-  return withState(options.home ?? homedir(), async (held, save) => {
+  return withState(options.home ?? homedir(), async (held, save, path) => {
     if (!held) throw Error("This machine is not connected to a Workspace.");
     if (held.disconnect) throw Error("Disconnect is pending or complete; no facts may be sent.");
     const heldExpired = held.pending?.state === "refused" && held.pending.refusal === "expired" ? held.pending.envelope : null;
@@ -935,8 +1118,9 @@ export async function prepareWorkspacePush(options: WorkspacePlanFactOptions & {
       const retainedFacts = envelope.facts.filter(isWorkspaceSessionFact);
       const coverage: WorkspaceAggregate = { facts: retainedFacts,
         excludedCalls: 0, incompleteComponents: missingTokenComponents(retainedFacts), reasons: ["retained_pending_batch"],
-        agentPlanFacts: envelope.facts.filter(isWorkspaceAgentPlanFact) };
-      const planOnly = envelope.facts.every(isWorkspaceAgentPlanFact);
+        agentPlanFacts: envelope.facts.filter(isWorkspaceAgentPlanFact),
+        ...(envelope.facts.some(isWorkspaceAgentBillingFact) ? { agentBillingFacts: envelope.facts.filter(isWorkspaceAgentBillingFact) } : {}) };
+      const planOnly = !envelope.facts.some(isWorkspaceSessionFact);
       if (!(planOnly && options.planFactsOptOut) && await options.confirm(workspaceCanonicalJson(envelope), coverage)) {
         // Explicit consent permits only the identical retained envelope to be attempted again.
         if (pending.state === "uncertain") await save({ ...state, pending: { ...pending, state: "ready" } });
@@ -965,15 +1149,21 @@ export async function prepareWorkspacePush(options: WorkspacePlanFactOptions & {
       && Date.parse(`${fact.day}T00:00:00.000Z`) + 86400000 <= Date.parse(state.device.expiresAt));
     if (eligible.length !== coverage.facts.length) coverage.reasons.push("outside_closed_authorized_days");
     coverage.facts = eligible;
-    if (!coverage.facts.length) return offerPlanOnlyBatch(state, save, coverage, options);
+    if (!coverage.facts.length) return offerPlanOnlyBatch(path, state, save, coverage, options);
     const plans = await offerablePlanFacts(state, options);
     coverage.agentPlanFacts = plans.facts;
     coverage.unreportedPlans = plans.unreported;
-    const { fitted, partDay } = sessionFactsThatFit(state.device, coverage.facts, coverage.agentPlanFacts, options.generatedAt);
+    const signIn = await offerableBillingFacts(path, state, options);
+    const riding = billingFactsThatRide(signIn.facts, signIn.accepted);
+    if (riding.length) coverage.agentBillingFacts = riding;
+    if (riding.length < signIn.facts.length) coverage.agentBillingAlone = true;
+    if (signIn.reports.length) coverage.agentBillingReports = signIn.reports;
+    const own = [...coverage.agentPlanFacts, ...riding];
+    const { fitted, partDay } = sessionFactsThatFit(state.device, coverage.facts, own, options.generatedAt);
     if (fitted.length < coverage.facts.length) coverage.factsWaiting = coverage.facts.length - fitted.length;
     if (partDay) coverage.partDay = partDay;
     coverage.incompleteComponents = missingTokenComponents(fitted);
-    const envelope = buildWorkspaceEnvelope(state.device, [...fitted, ...coverage.agentPlanFacts], options.generatedAt);
+    const envelope = buildWorkspaceEnvelope(state.device, [...fitted, ...own], options.generatedAt);
     if (!await options.confirm(workspaceCanonicalJson(envelope), coverage)) return { state: "cancelled", coverage };
     await save({ ...state, pending: { envelope, state: "ready", refusal: null } });
     return { state: "prepared", coverage };
@@ -982,16 +1172,20 @@ export async function prepareWorkspacePush(options: WorkspacePlanFactOptions & {
 
 /**
  * The capabilities an ACCEPT announces in `x-tilden-push-capabilities`
- * (`agentPlanFacts=0|1`). Advisory: an absent, malformed or `0` header leaves the
- * Workspace at none; it never turns an accepted push into an uncertain one. The
- * receipt body itself stays the strict eight keys 0.9.15 checks.
+ * (`agentPlanFacts=0|1`, and `agentBillingFacts=1` beside it when the Workspace
+ * takes sign-in observations). Each is its own pair, and a pair this CLI does
+ * not know is skipped, so a later one sits beside these. Advisory: an absent,
+ * malformed or `0` header leaves the Workspace at none; it never turns an
+ * accepted push into an uncertain one. The receipt body itself stays the strict
+ * eight keys 0.9.15 checks.
  */
-export function workspacePushCapabilities(headers: WorkspaceTransportResult["headers"]): WorkspaceCapabilities {
+export function workspacePushCapabilities(headers: WorkspaceTransportResult["headers"]): WorkspaceAnnounced {
   const raw = headers?.[WORKSPACE_PUSH_CAPABILITIES_HEADER];
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (typeof value !== "string" || value.length > 256) return { agentPlanFacts: false };
   const pairs = value.split(/[;,\s]+/).filter(Boolean).map(pair => pair.split("="));
-  return { agentPlanFacts: pairs.some(([key, flag, ...rest]) => key === "agentPlanFacts" && flag === "1" && rest.length === 0) };
+  const on = (name: string) => pairs.some(([key, flag, ...rest]) => key === name && flag === "1" && rest.length === 0);
+  return { agentPlanFacts: on("agentPlanFacts"), ...(on("agentBillingFacts") ? { agentBillingFacts: true as const } : {}) };
 }
 /**
  * One attempt. Uncertain session batches, and those refused as `invalid`, `conflict`
@@ -1023,8 +1217,12 @@ export async function sendWorkspacePending(options: { home?: string; transport?:
   sessionFactCount?: number;
   /** This ACCEPT turned the stored capability from false to true. */
   capabilityAnnounced?: boolean;
-  /** The refused batch held tier facts alone and was dropped, not retained. */
+  /** This ACCEPT announced, for the first time, that the Workspace takes sign-in observations. */
+  billingAnnounced?: boolean;
+  /** The refused batch held tier facts alone and was dropped, not retained. Also set for sign-in observations alone, or both. */
   planOnlyDropped?: boolean;
+  /** With `planOnlyDropped`: the dropped batch held a sign-in observation. */
+  billingDropped?: true;
   /** The refused batch was too old or too far ahead for the Workspace, so it was dropped; this is when it was signed, by this machine's clock. */
   expiredSignedAt?: string;
   /** With `expiredSignedAt`: the days of the session facts that left with it. */
@@ -1035,7 +1233,7 @@ export async function sendWorkspacePending(options: { home?: string; transport?:
    */
   authorityRefused?: true;
 }> {
-  return withState(options.home ?? homedir(), async (state, save) => {
+  return withState(options.home ?? homedir(), async (state, save, path) => {
     if (!state?.pending) throw Error("No prepared Workspace batch exists.");
     if (state.disconnect) throw Error("Disconnect is pending or complete; no facts may be sent.");
     if (state.pending.state !== "ready") throw Error("This batch already has a result or an uncertain outcome; reconcile it before another push.");
@@ -1055,10 +1253,13 @@ export async function sendWorkspacePending(options: { home?: string; transport?:
         const counts = [receipt.introduced, receipt.replaced, receipt.unchanged];
         if (counts.some(value => !Number.isSafeInteger(value) || (value as number) < 0)
           || (counts as number[]).reduce((sum, value) => sum + value, 0) !== envelope.facts.length) throw Error("receipt_counts");
-        const capabilities = workspacePushCapabilities(result.headers);
+        const { agentBillingFacts: billingAnnounced, ...capabilities } = workspacePushCapabilities(result.headers);
         const facts = { ...state.facts }, agentPlansAccepted = { ...state.agentPlansAccepted }, factNames = { ...state.factNames };
+        const signIn = await readSignIn(path, state.device.keyId), agentBillingAccepted = { ...signIn.accepted };
         for (const fact of envelope.facts)
           if (isWorkspaceAgentPlanFact(fact)) agentPlansAccepted[fact.agent] = { tier: fact.tier, tierRaw: fact.tierRaw, sentAt: receipt.acceptedAt };
+          else if (isWorkspaceAgentBillingFact(fact)) agentBillingAccepted[fact.agent] = { billing: fact.billing, sentAt: receipt.acceptedAt,
+            words: [...new Set([...(agentBillingAccepted[fact.agent]?.words ?? []), fact.billing])] };
           else {
             facts[workspaceFactKey(fact)] = { revision: fact.factRevision, contentHash: workspaceFactContentHash(fact) };
             const used = factNames[fact.directoryRef] ?? [];
@@ -1066,18 +1267,30 @@ export async function sendWorkspacePending(options: { home?: string; transport?:
           }
         await save({ ...state, device: { ...state.device, sequence: envelope.sequence }, facts, pending: null, lastAcceptedAt: receipt.acceptedAt, capabilities,
           ...(Object.keys(agentPlansAccepted).length ? { agentPlansAccepted } : {}), ...(Object.keys(factNames).length ? { factNames } : {}) });
-        return { state: "accepted", sessionFactCount: envelope.facts.filter(isWorkspaceSessionFact).length, capabilityAnnounced: capabilities.agentPlanFacts && state.capabilities?.agentPlanFacts !== true };
+        // The pairing record is saved: the batch is settled whatever becomes of this. The sign-in record follows it, and is
+        // written only when it says something: a Workspace that never announced the kind leaves no such file.
+        const announced = billingAnnounced === true;
+        if (announced || signIn.announced || Object.keys(agentBillingAccepted).length)
+          await saveSignIn(path, state.device.keyId, { ...signIn, announced, accepted: agentBillingAccepted }).catch(() => undefined);
+        return { state: "accepted", sessionFactCount: envelope.facts.filter(isWorkspaceSessionFact).length, capabilityAnnounced: capabilities.agentPlanFacts && state.capabilities?.agentPlanFacts !== true,
+          ...(announced && !signIn.announced ? { billingAnnounced: true } : {}) };
       }
       if (result.status === 409) {
         exactKeys(receipt, ["state", "reason"]);
-        if (receipt.state === "refused" && typeof receipt.reason === "string" && envelope.facts.every(isWorkspaceAgentPlanFact)) {
+        if (receipt.state === "refused" && typeof receipt.reason === "string" && !envelope.facts.some(isWorkspaceSessionFact)) {
+          const billing = envelope.facts.some(isWorkspaceAgentBillingFact) ? { billingDropped: true as const } : {};
           // `expired` speaks of this batch's age or this machine's clock, never of what the Workspace accepts, so what it announced stands.
           if (receipt.reason === "expired") {
             await save(withoutBatch(dispatched, envelope));
-            return { state: "refused", planOnlyDropped: true, expiredSignedAt: envelope.generatedAt };
+            return { state: "refused", planOnlyDropped: true, ...billing, expiredSignedAt: envelope.generatedAt };
           }
-          await save({ ...withoutBatch(dispatched, envelope), capabilities: { agentPlanFacts: false } });
-          return { state: "refused", planOnlyDropped: true };
+          // Only the kinds this batch held go quiet until an ACCEPT announces them again; the other stands.
+          await save({ ...withoutBatch(dispatched, envelope), ...(envelope.facts.some(isWorkspaceAgentPlanFact) ? { capabilities: { agentPlanFacts: false } } : {}) });
+          if (billing.billingDropped) {
+            const signIn = await readSignIn(path, state.device.keyId);
+            await saveSignIn(path, state.device.keyId, { ...signIn, announced: false }).catch(() => undefined);
+          }
+          return { state: "refused", planOnlyDropped: true, ...billing };
         }
         if (receipt.state !== "refused" || !["invalid", "conflict", "stale", "expired"].includes(String(receipt.reason))) throw Error("receipt_refusal");
         if (receipt.reason === "expired") {
@@ -1342,7 +1555,7 @@ export async function disconnectWorkspace(options: { home?: string; retry?: bool
       } catch { return { state: "unconfirmed" }; }
     }
     // A durable accepted receipt precedes removal, so a crash cannot authorize another request.
-    for (const name of [ENROLLMENT_FILE, STATE_FILE]) {
+    for (const name of [ENROLLMENT_FILE, STATE_FILE, SIGN_IN_FILE]) {
       const target = join(path, name), info = await lstat(target).catch(error => { if (missing(error)) return null; throw error; });
       if (info) {
         if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.mode & 0o077 || process.getuid && info.uid !== process.getuid())

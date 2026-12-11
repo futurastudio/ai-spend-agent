@@ -63,6 +63,7 @@ export * from "./localAgentFormats/registry.js";
 export type * from "./localAgentFormats/types.js";
 export * from "./modelPricing.js";
 export * from "./planDetection.js";
+export * from "./agentBilling.js";
 export * from "./planMath.js";
 export * from "./projectEconomics.js";
 export * from "./resultCard.js";

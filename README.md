@@ -287,7 +287,10 @@ and recovery steps.
   daily uploads without per-batch prompts; `--schedule none` removes that consent. Project labels may be shared, and a push previews and can
   send the subscription tier each agent is signed in with, in its own batch when
   no session fact changed (seven fields, never an account, email or token;
-  `AIBILL_NO_PLAN_TIER=1` leaves it out). Device credentials stay
+  `AIBILL_NO_PLAN_TIER=1` leaves it out). Once Workspace announces it takes
+  them, a push also previews and can send how each coding agent is signed in:
+  one word per agent (five fields, never a key, token, account or email; the
+  same variable leaves it out). Device credentials stay
   in private local pairing state. Disconnect revokes future machine access;
   accepted facts expire from hosted reads after the retention period shown for
   the machine's sharing policy in Settings → Machines. A later accepted revision
