@@ -437,13 +437,16 @@ export function createProjectIndexAdapters(
             "Project index checkpoint was written by a newer aibill version."
           );
         }
-        await writeJsonFileAtomically(target, contents);
+        await writeJsonFileAtomically(target, contents, { durable: true });
       });
     },
     deleteStreamCheckpoint: async (agent, pathHash) => {
       void agent;
       await withStoreRoot(false, async (storeRoot) => {
-        await unlink(join(storeRoot, checkpointPath(assertPathHash(pathHash))))
+        // The finished entry now holds alone what took several runs to collect.
+        await forceToDisk(join(storeRoot, shardPath(assertPathHash(pathHash))))
+          .catch(swallowMissingStore);
+        await unlink(join(storeRoot, checkpointPath(pathHash)))
           .catch((error: unknown) => {
             if (!isNodeError(error, "ENOENT")) throw error;
           });
@@ -716,8 +719,17 @@ function assertDocumentFits(contents: string): void {
   }
 }
 
-/** fsync-before-rename atomic JSON write shared by entries and checkpoints. */
-async function writeJsonFileAtomically(filePath: string, contents: string): Promise<void> {
+/**
+ * Atomic JSON write: a reader finds the old file or the new one. Forcing it to
+ * the disk takes 10 to 20 ms a file, so only what took several runs to collect
+ * is worth it. The rest comes from the transcripts again, and whatever a power
+ * failure leaves of it reads as a miss.
+ */
+async function writeJsonFileAtomically(
+  filePath: string,
+  contents: string,
+  { durable = false } = {}
+): Promise<void> {
   const directory = join(filePath, "..");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
@@ -729,16 +741,27 @@ async function writeJsonFileAtomically(filePath: string, contents: string): Prom
       0o600
     );
     await handle.writeFile(contents, "utf8");
-    await handle.sync();
+    if (durable) await handle.sync();
     await handle.close();
     handle = undefined;
     await rename(temporaryPath, filePath);
-    await syncDirectory(directory);
+    if (durable) await syncDirectory(directory);
   } catch (error) {
     await handle?.close().catch(() => undefined);
     await unlink(temporaryPath).catch(() => undefined);
     throw error;
   }
+}
+
+/** Has a file and its name survive a power failure. */
+async function forceToDisk(filePath: string): Promise<void> {
+  const handle = await open(filePath, "r+");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await syncDirectory(join(filePath, ".."));
 }
 
 /**

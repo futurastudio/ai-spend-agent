@@ -1,7 +1,7 @@
-import { mkdtemp, chmod, lstat, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, chmod, lstat, mkdir, open, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createProjectIndexAdapters,
   projectIndexMaxWindowedVariants,
@@ -201,6 +201,41 @@ describe("projectIndexStore", () => {
     expect((await updated.qualitative.read(qualitativeKey()))?.calls[0]?.model)
       .toBe("qualitative-row");
     expect((await updated.readOwnership("codex", pathHash))?.status).toBe("unknown");
+  });
+
+  it("forces to the disk only what took several runs to collect", async () => {
+    const { adapters, cacheDirectory } = await isolatedStore();
+    const file = await open(join(cacheDirectory, "any"), "w");
+    const forced = vi.spyOn(Object.getPrototypeOf(file) as typeof file, "sync");
+    cleanups.push(async () => {
+      forced.mockRestore();
+      await file.close();
+    });
+    await adapters.qualitative.write(qualitativeKey(), callValue("row"));
+    await adapters.financial.write(financialKey(), callValue("row"));
+    await adapters.claudeInvocations.write(
+      { pathHash, fileIdentity: "1:2:3:4:5:6" },
+      { isSubagent: false, names: [], compactions: [], commands: [], responses: [] }
+    );
+    expect(forced).not.toHaveBeenCalled();
+
+    await adapters.writeStreamCheckpoint("codex", pathHash, {
+      pin: { dev: 1, ino: 2, birthtimeMs: 3 },
+      parserVersion: localAgentQualitativeParserVersion,
+      collectInvocationEvidence: false,
+      sinceIso: null,
+      offset: 64,
+      prefixProbe: { bytes: 64, sha256: "c".repeat(64) },
+      reducerState: {}
+    });
+    expect(forced).toHaveBeenCalled();
+
+    // Without its checkpoint the finished entry is all there is.
+    forced.mockClear();
+    await adapters.deleteStreamCheckpoint("codex", pathHash);
+    expect(forced).toHaveBeenCalled();
+    expect(await adapters.readStreamCheckpoint("codex", pathHash)).toBeUndefined();
+    await adapters.deleteStreamCheckpoint("codex", "b".repeat(64));
   });
 
   it("financial reads return clones — caller mutation never reaches the memo", async () => {
