@@ -45,6 +45,7 @@ import {
   localAgentFormatDescriptor,
   localAgentFormatDescriptors,
   localAgentFormatLabel,
+  localAgentFormatSupports,
   matchesLocalAgentCompressedFile,
   matchesLocalAgentDetectionFile,
   matchesLocalAgentFormatFile,
@@ -2524,6 +2525,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
     const diagnostics: LocalAgentLogDiagnostic[] = [];
     const scan = financialSourceScan(descriptor);
     const calls: LocalAgentCall[] = [];
+    const reused: ReusedTranscript[] = [];
     const root = localAgentFormatRoot(descriptor, options, home);
     const candidateFiles = (await listFormatCandidateFiles(root, descriptor, scan, diagnostics))
       .filter((file) => matchesLocalAgentFormatFile(descriptor, file) || matchesLocalAgentCompressedFile(descriptor, file));
@@ -2567,9 +2569,9 @@ export async function loadLocalAgentFinancialUsageWithFormats(
       // Any newest file may reuse its cache when its identity is
       // byte-unchanged — cached evidence is then exact. Codex additionally
       // recovers its root working directory from the bounded session_meta
-      // first line; Claude reuse serves refs only and context inference
-      // falls back to the requested project path. An actively growing
-      // session changes identity and always parses fresh.
+      // first line; Claude reuse serves refs only, but for the newest call
+      // of all (`attachNewestCwd`). An actively growing session changes
+      // identity and always parses fresh.
       if (options.financialIndex && financialKey) {
         try {
           const cached = await options.financialIndex.read(financialKey);
@@ -2592,6 +2594,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
               recordParseDiagnostic(descriptor.id, scan, diagnostics, diagnostic);
             }
             calls.push(...cachedCalls);
+            reused.push({ filePath: file, calls: cachedCalls });
             continue;
           }
         } catch {
@@ -2639,7 +2642,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
       }
     }
     reportCompressedUnsupported(scan, diagnostics);
-    return { calls, scan, diagnostics };
+    return { calls, scan, diagnostics, reused };
   }));
 
   // Sources scan concurrently, but flatten in registry order to preserve the
@@ -2659,6 +2662,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
     }
   });
   const filtered = normalizedCalls.filter(inWorkspaceWindow);
+  await attachNewestCwd(filtered, scanned.flatMap((entry) => entry.reused));
 
   return {
     records: aggregateCallsForFormats(filtered, registry.map((entry) => entry.descriptor)),
@@ -2698,6 +2702,65 @@ async function attachProbedRootCwd(
     if (call.workingDirectoryRef === ref && !call.workingDirectory) {
       call.workingDirectory = cwd;
     }
+  }
+}
+
+/** A transcript whose calls came from the financial cache. */
+type ReusedTranscript = { filePath: string; calls: readonly LocalAgentCall[] };
+
+/**
+ * `latestObservedWorkingDirectory` is after the directory of the newest call.
+ * The cache holds only its hash, so an older call's directory would win, or
+ * none. This looks it up in the transcript that call came from, and takes it
+ * only if the hash matches.
+ */
+async function attachNewestCwd(
+  calls: readonly LocalAgentCall[],
+  reused: readonly ReusedTranscript[]
+): Promise<void> {
+  let newest: LocalAgentCall | undefined;
+  for (const call of calls) {
+    if (newest && call.timestamp <= newest.timestamp) continue;
+    if (localAgentFormatSupports(call.agent, "glance")) newest = call;
+  }
+  if (!newest?.workingDirectoryRef || newest.workingDirectory) return;
+  const { agent, timestamp, workingDirectoryRef } = newest;
+  for (const transcript of reused) {
+    if (!transcript.calls.some((call) => (
+      call.agent === agent && call.timestamp === timestamp &&
+        call.workingDirectoryRef === workingDirectoryRef
+    ))) continue;
+    const cwds = agent === "codex"
+      ? [(await probeCodexRolloutHeader(transcript.filePath))?.cwd]
+      : await lastClaudeCwds(transcript.filePath).catch(() => []);
+    const cwd = cwds.find((candidate) => (
+      candidate && derivedWorkingDirectoryRef(candidate) === workingDirectoryRef
+    ));
+    if (cwd) {
+      newest.workingDirectory = cwd;
+      return;
+    }
+  }
+}
+
+const claudeTailProbeBytes = 256 * 1024;
+
+/**
+ * The directories named at the end of a Claude Code transcript. Every line
+ * names one, but a session can move on, so the first line won't do.
+ */
+async function lastClaudeCwds(filePath: string): Promise<(string | undefined)[]> {
+  const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = await handle.stat();
+    const probe = Buffer.alloc(Math.min(size, claudeTailProbeBytes));
+    await handle.read(probe, 0, probe.length, size - probe.length);
+    return probe.toString("utf8").split("\n").map((line) => {
+      const entry = parseJson(line);
+      return isRecord(entry) ? absoluteWorkingDirectory(stringOf(entry.cwd)) : undefined;
+    });
+  } finally {
+    await handle.close();
   }
 }
 
