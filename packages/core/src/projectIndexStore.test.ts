@@ -178,6 +178,43 @@ describe("projectIndexStore", () => {
     expect(financialMiss).toBeUndefined();
   });
 
+  it("keeps both sections when their readers save at the same moment", async () => {
+    const { adapters } = await isolatedStore();
+    await Promise.all([
+      adapters.financial.write(financialKey(), callValue("financial-row")),
+      adapters.qualitative.write(qualitativeKey(), callValue("qualitative-row"))
+    ]);
+    expect((await adapters.financial.read(financialKey()))?.calls[0]?.model)
+      .toBe("financial-row");
+    expect((await adapters.qualitative.read(qualitativeKey()))?.calls[0]?.model)
+      .toBe("qualitative-row");
+  });
+
+  it("goes on with the next save into an entry after one was refused", async () => {
+    const { adapters } = await isolatedStore();
+    const [call] = callValue("x".repeat(4_096)).calls;
+    const saves = await Promise.allSettled([
+      // Over the 8 MB an entry may have.
+      adapters.financial.write(financialKey(), { calls: Array(2_100).fill(call), diagnostics: [] }),
+      adapters.qualitative.write(qualitativeKey(), callValue("qualitative-row"))
+    ]);
+    expect(saves.map((save) => save.status)).toEqual(["rejected", "fulfilled"]);
+    expect((await adapters.qualitative.read(qualitativeKey()))?.calls[0]?.model)
+      .toBe("qualitative-row");
+  });
+
+  it("saves while a read is still finding out that there is no store yet", async () => {
+    const { cacheDirectory } = await isolatedStore();
+    const adapters = createProjectIndexAdapters({ cacheDirectory: join(cacheDirectory, "new") });
+    const [found] = await Promise.all([
+      adapters.qualitative.read(qualitativeKey()),
+      adapters.financial.write(financialKey(), callValue("financial-row"))
+    ]);
+    expect(found).toBeUndefined();
+    expect((await adapters.financial.read(financialKey()))?.calls[0]?.model)
+      .toBe("financial-row");
+  });
+
   it("counts usage of another parser version again and keeps the rest of the entry", async () => {
     const { adapters, cacheDirectory } = await isolatedStore();
     await adapters.qualitative.write(qualitativeKey(), callValue("qualitative-row"));

@@ -264,7 +264,20 @@ export function createProjectIndexAdapters(
   const withStoreRoot = async <T>(
     create: boolean,
     operation: (storeRoot: string) => Promise<T>
-  ): Promise<T> => operation(await storeRootFor(create));
+  ): Promise<T> => operation(await storeRootFor(create).catch((error: unknown) => {
+    // A save can be handed the lookup of a read that finds no store yet.
+    if (create && isNodeError(error, "ENOENT")) return storeRootFor(true);
+    throw error;
+  }));
+
+  // The readers of usage and of actions run side by side and save into the
+  // same entry. Each save waits for the one before, or it would undo it.
+  const saves = new Map<string, Promise<void>>();
+  const saveInTurn = (pathHash: string, save: () => Promise<void>): Promise<void> => {
+    const turn = (saves.get(pathHash) ?? Promise.resolve()).catch(() => undefined).then(save);
+    saves.set(pathHash, turn);
+    return turn;
+  };
 
   return {
     qualitative: {
@@ -280,7 +293,7 @@ export function createProjectIndexAdapters(
         const parsedKey = parseQualitativeKey(key);
         const parsedValue = qualitativeEntryValueSchema.parse(stripRawPaths(value));
         assertQualitativeOwnershipInvariant(parsedKey, parsedValue);
-        await withStoreRoot(true, async (storeRoot) => {
+        await saveInTurn(parsedKey.pathHash, () => withStoreRoot(true, async (storeRoot) => {
           const cachePath = shardPath(parsedKey.pathHash);
           // Read-modify-write must start from disk, not the in-process memo: a
           // concurrent process may have merged a variant since this process
@@ -297,7 +310,7 @@ export function createProjectIndexAdapters(
           );
           await writeDocument(join(storeRoot, cachePath), next);
           invalidate(cachePath);
-        });
+        }));
       }
     },
     financial: {
@@ -319,7 +332,7 @@ export function createProjectIndexAdapters(
       write: async (key: Readonly<LocalAgentFinancialIndexKey>, value) => {
         const parsedKey = financialKeySchema.parse(key);
         const parsedValue = financialValueSchema.parse(stripRawPaths(value));
-        await withStoreRoot(true, async (storeRoot) => {
+        await saveInTurn(parsedKey.pathHash, () => withStoreRoot(true, async (storeRoot) => {
           const cachePath = shardPath(parsedKey.pathHash);
           const current = await readDocument(join(storeRoot, cachePath));
           const next: ProjectIndexDocument = {
@@ -331,7 +344,7 @@ export function createProjectIndexAdapters(
           };
           await writeDocument(join(storeRoot, cachePath), documentSchema.parse(next));
           invalidate(cachePath);
-        });
+        }));
       }
     },
     claudeInvocations: {
@@ -384,7 +397,7 @@ export function createProjectIndexAdapters(
       }).catch(swallowMissingStore),
     writeOwnership: async (agent, pathHash, ownership) => {
       const parsedOwnership = ownershipSchema.parse(ownership);
-      await withStoreRoot(true, async (storeRoot) => {
+      await saveInTurn(pathHash, () => withStoreRoot(true, async (storeRoot) => {
         const cachePath = shardPath(assertPathHash(pathHash));
         const current = await readDocument(join(storeRoot, cachePath));
         const next: ProjectIndexDocument = {
@@ -393,7 +406,7 @@ export function createProjectIndexAdapters(
         };
         await writeDocument(join(storeRoot, cachePath), documentSchema.parse(next));
         invalidate(cachePath);
-      });
+      }));
     },
     readStreamCheckpoint: async (agent, pathHash) =>
       withStoreRoot(false, async (storeRoot) => {
