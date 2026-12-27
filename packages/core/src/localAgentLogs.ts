@@ -5190,7 +5190,9 @@ export function aggregateCallsForFormats(
   for (const call of dedupeCumulativeSessionCalls(calls)) {
     const day = call.timestamp.slice(0, 10);
     const key = [day, call.agent, call.model, call.project ?? "unattributed"].join("|");
-    groups.set(key, [...(groups.get(key) ?? []), call]);
+    const group = groups.get(key);
+    if (group) group.push(call);
+    else groups.set(key, [call]);
   }
 
   const records: UsageRecord[] = [];
