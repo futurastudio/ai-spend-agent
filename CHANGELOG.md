@@ -21,6 +21,36 @@ published (see its section).
   more than 10 minutes ago. Daily sync reads at low priority, so on a busy machine,
   or one that slept partway, the reading alone could take longer. The batch is now
   signed when its facts are ready, and holds the same closed days as before.
+- **A normal run no longer reads every Claude Code transcript.** To find unused
+  tools and context problems, each run read all of them in full, however old, and
+  the very first run read them twice. What a transcript says about tool use now
+  stays in the private cache until that transcript changes. On a machine with 7 GB
+  of Claude Code transcripts, a normal `glance` went from about 37 to 8 seconds and
+  from 2.8 to 1 GB of memory, and the very first one from 67 to 34 seconds. The
+  first run after the update reads every transcript once more.
+- **The very first run no longer waits for the disk after each transcript.** With
+  3,000 small transcripts it went from 41 to 3 seconds. What two readers save at the
+  same moment is kept as well; before, one could undo the other, and the next run
+  read those transcripts again.
+- **Fewer secrets can reach the private cache.** A transcript can hold a key or
+  pasted text where the name of a tool, command or file belongs. What the cache now
+  keeps about a Claude Code transcript's tool use, it only keeps if every name in it
+  is plainly a name. If one isn't, the next run reads that transcript again. Names
+  from Codex sessions, and file names from both agents, lose known keys, and a web
+  address its sign-in, query and fragment, before they are kept or shown. What was
+  kept about the tool use of a deleted transcript is removed.
+- **Node.js 24 no longer misses usage.** It also ends a line at U+2028 and U+2029,
+  two rare characters that can stand inside pasted text. A reply on such a line was
+  reported as unreadable and its tokens were not counted. Usage saved before the
+  update is counted once more.
+- **`glance` remembers where the newest session works.** A few runs after that
+  session's last reply it took an older session's folder, or none. It then left out
+  the project's MCP servers and skills and could call the context healthy, and
+  `glance --project` dropped a running token test.
+- **A damaged `.git` folder above `~/.aibill` no longer turns the cache off.** The
+  cache asks Git whether a repository around it tracks it, and stays off when Git
+  can't say, so every run was a very first run. When Git finds no repository there,
+  that now counts as an answer.
 
 ## 0.9.21 (2026-12-06)
 
