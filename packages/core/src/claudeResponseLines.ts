@@ -66,6 +66,14 @@ export function claudeResponseLineRank(
   };
 }
 
+/**
+ * Whether a line says its response had not ended: the stop reason is there and
+ * `null`, and there are no `iterations`. A line without the field says neither.
+ */
+export function isUnfinishedResponse(message: Record<string, unknown>, usage: Record<string, unknown>): boolean {
+  return message.stop_reason === null && !Array.isArray(usage.iterations);
+}
+
 export function outranks(candidate: ClaudeResponseLineRank, prior: ClaudeResponseLineRank): boolean {
   if (candidate.final !== prior.final) return candidate.final;
   return candidate.outputTokens > prior.outputTokens;

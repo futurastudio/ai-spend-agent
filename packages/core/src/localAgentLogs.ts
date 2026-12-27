@@ -19,6 +19,7 @@ import {
   claudeResponseLineRank,
   eachNewClaudeToolUse,
   finalClaudeResponseLines,
+  isUnfinishedResponse,
   outranks,
   preferredClaudeResponseCopy,
   tokenComponentOf,
@@ -170,6 +171,19 @@ export type LocalAgentCall = {
    * `dedupeCumulativeSessionCalls`). Never a transcript's content.
    */
   transcriptStartedAt?: string;
+  /**
+   * Set when a transcript holds this response only in a state it calls
+   * unfinished: a `null` stop reason, no `iterations`, and the `message_start`
+   * placeholder as its output count. An interrupted response stays that way.
+   * And Claude Code opens a sub-agent's transcript with a copy of the parent
+   * response that started it, which it can write while that response is still
+   * streaming (seen from December 2026): input and cache counts are settled by
+   * then, the output count is not. Lets `dedupeCumulativeSessionCalls` count
+   * the finished copy instead of reading the two as contradicting evidence. A
+   * line without the stop reason field, as older versions wrote them, says
+   * neither and is not marked.
+   */
+  responseUnfinished?: true;
   /**
    * Distinct subagent-run identity when the host shares one `sessionId`
    * across transcript files. Claude Code stores each subagent transcript
@@ -529,7 +543,10 @@ export type LocalAgentStreamCheckpointAdapter = {
 // cross-session rule uses to tell an original session from a fork that copied
 // it: cached v4 calls lack it, so a fork and its original could only be told
 // apart by read order.
-export const localAgentFinancialParserVersion = 5;
+// Bumped to 6 when Claude Code calls gained `responseUnfinished`: cached v5
+// calls lack it, so a sub-agent's unfinished copy of a parent response would
+// still read as a conflict with the finished one.
+export const localAgentFinancialParserVersion = 6;
 
 /**
  * Qualitative parser contract version. Bumped to 2 with the checkpointed
@@ -553,8 +570,11 @@ export const localAgentFinancialParserVersion = 5;
  * Bumped to 9 when Claude Code calls gained `transcriptStartedAt`, which the
  * cross-session rule uses to tell an original session from a fork that copied
  * it: v8 entries lack it.
+ * Bumped to 10 when Claude Code calls gained `responseUnfinished`, which
+ * tells an unfinished copy of a response from contradicting evidence: v9
+ * entries lack it.
  */
-export const localAgentQualitativeParserVersion = 9;
+export const localAgentQualitativeParserVersion = 10;
 
 /**
  * Conservative launch defaults for action-capable qualitative evidence.
@@ -778,13 +798,16 @@ export function dedupeCumulativeSessionCalls(
   const retained: LocalAgentCall[] = [];
   const cumulative = new Map<string, LocalAgentCall>();
   const stableTurns = new Map<string, LocalAgentCall>();
-  for (const call of calls) {
+  // Unfinished copies come last, so each is weighed against the finished
+  // response, whichever file was read first.
+  const ordered = [...calls.filter((call) => !call.responseUnfinished), ...calls.filter((call) => call.responseUnfinished)];
+  for (const call of ordered) {
     if (call.usageScope === "turn" && call.sessionId && call.callId) {
       const key = `${call.agent}:${call.sessionId}:${call.callId}`;
       const prior = stableTurns.get(key);
       if (!prior) {
         stableTurns.set(key, call);
-      } else if (isStableTurnConflict(prior)) {
+      } else if (isStableTurnConflict(prior) || isEarlierStateOf(call, prior)) {
         continue;
       } else if (isCompleteStableTurn(prior) && isCompleteStableTurn(call) &&
           stableTurnEvidenceFingerprint(call) !== stableTurnEvidenceFingerprint(prior)) {
@@ -969,6 +992,21 @@ function derivedWorkingDirectoryRef(workingDirectory: string): string {
 function isStableTurnConflict(call: LocalAgentCall): boolean {
   return call.model === "conflicting-local-evidence" &&
     call.usageSupport === "unsupported_token_shape";
+}
+
+/**
+ * Whether `copy` is the finished `response` as it stood before it ended: marked
+ * `responseUnfinished`, and different in nothing but an output count that had
+ * not grown to its final size. Such a copy adds nothing to count. Any other
+ * difference stays a contradiction, and so do two unfinished copies that differ
+ * with no finished one beside them.
+ */
+function isEarlierStateOf(copy: LocalAgentCall, response: LocalAgentCall): boolean {
+  return copy.responseUnfinished === true && !response.responseUnfinished &&
+    isCompleteStableTurn(copy) && isCompleteStableTurn(response) &&
+    copy.usage.outputTokens <= response.usage.outputTokens &&
+    stableTurnEvidenceFingerprint({ ...copy, usage: { ...copy.usage, outputTokens: response.usage.outputTokens } }) ===
+      stableTurnEvidenceFingerprint(response);
 }
 
 function preferredStableTurnCopy(prior: LocalAgentCall, candidate: LocalAgentCall): LocalAgentCall {
@@ -1508,6 +1546,7 @@ export function parseClaudeCodeTranscript(
       workingDirectory,
       sessionId,
       ...(transcriptStartedAt ? { transcriptStartedAt } : {}),
+      ...(isUnfinishedResponse(message, usage) ? { responseUnfinished: true as const } : {}),
       ...(entryAgentId ? { subagentId: entryAgentId } : {}),
       ...(stringOf(entry.version) ? { sourceVersion: stringOf(entry.version) } : {}),
       ...(parsedUsage.latestTurnUsage
@@ -2789,6 +2828,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
         entry: slimClaudeFinancialEntry(entry),
         timestamp,
         rank: claudeResponseLineRank(entry.message, entry.message.usage),
+        unfinished: isUnfinishedResponse(entry.message, entry.message.usage),
         order: order++
       };
       const identity = claudeNativeResponseIdentity(entry.message, entry);
@@ -2819,6 +2859,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
     );
     if (call) {
       if (transcriptStartedAt) call.transcriptStartedAt = transcriptStartedAt;
+      if (candidate.unfinished) call.responseUnfinished = true;
       if (workspaceDailyFacts) {
         const nativeAgent = stringOf(candidate.entry.agentId);
         const pathAgent = filePath.split(sep).includes("subagents")
@@ -4926,6 +4967,7 @@ type ClaudeFinancialCandidate = {
   entry: Record<string, unknown>;
   timestamp: string | undefined;
   rank: ClaudeResponseLineRank;
+  unfinished: boolean;
   order: number;
 };
 

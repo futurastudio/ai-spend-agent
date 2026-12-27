@@ -207,6 +207,9 @@ const callSchema = z.object({
   // The transcript's first dated line (Claude Code): the cross-session rule
   // tells a fork from its original with it, so a cached call must keep it.
   transcriptStartedAt: isoTimestamp.optional(),
+  // An unfinished copy of a parent response must stay recognizable, or a warm
+  // cache would read it as contradicting the finished one.
+  responseUnfinished: z.literal(true).optional(),
   subagentId: opaqueIdentifier.optional(),
   subagentCompletions: z.array(subagentCompletionSchema).max(10_000).optional(),
   rateLimits: rateLimitsSchema.optional(),

@@ -213,6 +213,7 @@ describe("private qualitative index cache", () => {
         usage: { inputTokens: 10, outputTokens: 5 },
         sessionId: "parent-session",
         subagentId: "a1234567890abcdef",
+        responseUnfinished: true,
         subagentCompletions: [
           { subagentId: "a1234567890abcdef", observedAt: "2026-08-15T12:05:00.000Z" }
         ]
@@ -224,6 +225,7 @@ describe("private qualitative index cache", () => {
     await expect(adapter.read(claudeKey)).resolves.toMatchObject({
       calls: [{
         subagentId: "a1234567890abcdef",
+        responseUnfinished: true,
         subagentCompletions: [
           { subagentId: "a1234567890abcdef", observedAt: "2026-08-15T12:05:00.000Z" }
         ]

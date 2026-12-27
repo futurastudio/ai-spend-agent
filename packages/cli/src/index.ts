@@ -2145,9 +2145,13 @@ async function workspaceCommand(args: ParsedArgs, runtime: CliRuntimeOptions): P
         }
       } catch { return result; }
     };
-    const prepared = await prepareWorkspacePush({ home: runtime.homeDirectory, calls: loaded?.calls ?? [], generatedAt: now,
+    // Signed when its facts are ready, not when the command began: Workspace takes a batch for 10 minutes, and a scheduled
+    // run reads at low priority, so on a busy machine, or one that slept partway, the reading alone can take longer. It
+    // still holds only days that had closed at `now`, the ones read above.
+    const readyAt = runtime.workspaceNow ?? workspaceClock.now();
+    const prepared = await prepareWorkspacePush({ home: runtime.homeDirectory, calls: loaded?.calls ?? [], generatedAt: readyAt,
       resolveRepositoryRoot: runtime.workspaceRepositoryRoot ?? resolveRepositoryRoot, planFactsOptOut,
-      readAgentPlanFacts: readPlans(now), confirm: confirmBatch(retainedBatch, heldExpired ? [...heldDroppedLines(now), "This is a new batch:"] : []) });
+      readAgentPlanFacts: readPlans(readyAt), confirm: confirmBatch(retainedBatch, heldExpired ? [...heldDroppedLines(now), "This is a new batch:"] : []) });
     const settled = (result: CliResult): CliResult => withUnreportedTiers(result, prepared.coverage);
     if (prepared.state === "unchanged") return settled(ok([...(heldExpired ? heldDroppedLines(now) : []), "No changed eligible local session facts to push.",
       ...(prepared.coverage?.tierAwaitsAnnouncement ? [tierWaits] : [])].join("\n")));

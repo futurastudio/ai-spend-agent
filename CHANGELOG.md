@@ -6,6 +6,22 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
+## Unreleased
+
+- **`workspace push` no longer stops over a sub-agent's early copy of a reply.**
+  Claude Code opens a sub-agent's transcript with the parent reply that started
+  it, and can write that copy before the reply is finished, with a placeholder as
+  its output count. The reader took the two copies for contradicting evidence, so
+  the push, including the daily sync, failed with `unsupported_token_shape` and
+  sent nothing. A copy whose stop reason is still `null` now gives way to the
+  finished reply when every other count agrees. Any other disagreement still stops
+  the push. Saved scan results are read again once after the update.
+- **A slow read no longer makes a batch too old to send.** `workspace push` signed
+  its batch with the time the command began, and Workspace refuses a batch signed
+  more than 10 minutes ago. Daily sync reads at low priority, so on a busy machine,
+  or one that slept partway, the reading alone could take longer. The batch is now
+  signed when its facts are ready, and holds the same closed days as before.
+
 ## 0.9.21 (2026-12-06)
 
 - **Promotes self-serve machine pairing (`0.9.20`) and prior-month lookback to `latest`.**
