@@ -9,6 +9,7 @@ import {
   type ProjectIndexFinancialKey
 } from "./projectIndexStore.js";
 import { localAgentQualitativeParserVersion } from "./localAgentLogs.js";
+import { claudeInvocationEvidenceVersion, type ClaudeInvocationEvidence } from "./claudeInvocationEvidence.js";
 import type {
   LocalAgentQualitativeIndexKey,
   LocalAgentQualitativeIndexValue
@@ -428,6 +429,141 @@ describe("projectIndexStore", () => {
     await writeFile(shard, `${JSON.stringify({ kind: "aibill.project_index_file", schemaVersion: 3 })}\n`, { mode: 0o600 });
     const fresh = createProjectIndexAdapters({ cacheDirectory });
     await expect(fresh.qualitative.read(qualitativeKey())).rejects.toThrow();
+  });
+
+  describe("Claude Code invocation evidence", () => {
+    const key = { pathHash, fileIdentity: "1:2:3:4:5:6" };
+    const evidence: ClaudeInvocationEvidence = {
+      sessionId: "session-1",
+      isSubagent: false,
+      lastActivityAt: "2026-08-17T12:00:00.000Z",
+      startedAt: 1_786_968_000_000,
+      names: ["Read", "a.ts", "/compact"],
+      compactions: [null],
+      commands: [[1_786_968_000_000, 2]],
+      responses: [["r".repeat(22), 1_786_968_060_000, [["b".repeat(22), 0, 1]]]]
+    };
+    const version = `v${claudeInvocationEvidenceVersion}`;
+    const documentPath = (cacheDirectory: string) => join(
+      cacheDirectory, "project-index-v2", "invocations", version, `${pathHash}.json`
+    );
+
+    it("round-trips privately and leaves the entry document alone", async () => {
+      const { adapters, cacheDirectory } = await isolatedStore();
+      expect(await adapters.claudeInvocations.read(key)).toBeUndefined();
+      await adapters.claudeInvocations.write(key, evidence);
+      expect(await adapters.claudeInvocations.read(key)).toEqual(evidence);
+      expect((await lstat(documentPath(cacheDirectory))).mode & 0o077).toBe(0);
+      expect(await readdir(join(cacheDirectory, "project-index-v2"))).toEqual(["invocations"]);
+    });
+
+    it("misses when the file, the reader or the document changed", async () => {
+      const { adapters, cacheDirectory } = await isolatedStore();
+      await adapters.claudeInvocations.write(key, evidence);
+      expect(await adapters.claudeInvocations.read({ ...key, fileIdentity: "1:2:4:4:5:6" }))
+        .toBeUndefined();
+      const target = documentPath(cacheDirectory);
+      const stored = JSON.parse(await readFile(target, "utf8"));
+      for (const contents of [
+        "",
+        JSON.stringify(stored).slice(0, -20),
+        JSON.stringify({ ...stored, evidenceVersion: claudeInvocationEvidenceVersion + 1 }),
+        JSON.stringify({ ...stored, pathHash: "b".repeat(64) }),
+        JSON.stringify({ ...stored, evidence: { ...evidence, names: ["Read"] } }),
+        JSON.stringify({ ...stored, evidence: { ...evidence, names: ["Read", "a.ts?key=b", "/compact"] } }),
+        JSON.stringify({ ...stored, evidence: { ...evidence, prompt: "text" } })
+      ]) {
+        await writeFile(target, contents, { mode: 0o600 });
+        expect(await adapters.claudeInvocations.read(key)).toBeUndefined();
+      }
+      await adapters.claudeInvocations.write(key, evidence);
+      expect(await adapters.claudeInvocations.read(key)).toEqual(evidence);
+    });
+
+    it("saves nothing of a transcript in which a name isn't only a name", async () => {
+      const { adapters, cacheDirectory } = await isolatedStore();
+      const using = (tool: string, used: string, command = "/compact") => ({
+        ...evidence,
+        names: [tool, used, command]
+      });
+      for (const plain of [
+        using("mcp__claude_ai_Gmail_5ee16721__list_drafts", "a.ts", "/plugin:command"),
+        using("Skill", "frontend-design:frontend-design", "compact"),
+        using("Agent", "general-purpose"),
+        using("Read", "OAuth2AuthenticationProvider.java"),
+        using("Read", "task-rename-the-settings-page.md"),
+        using("Read", "[slug] (1) & more.tsx"),
+        using("Read", "Übersicht 2026-12-26 at 10.00.00\u202FAM.png")
+      ]) {
+        await adapters.claudeInvocations.write(key, plain);
+        expect(await adapters.claudeInvocations.read(key)).toEqual(plain);
+      }
+
+      await rm(documentPath(cacheDirectory));
+      const secret = `sk-ant-api03-${"MADEUPKEY0".repeat(8)}`;
+      const unlistedSecret = `gsk_${"MadeUp7Key".repeat(5)}`;
+      for (const other of [
+        using("Read", secret),
+        using("Read", `${unlistedSecret}.txt`),
+        using("Read", "MADEUPKEY1MADEUPKEY1"),
+        using("Read", "QwErTyUiOpAsDfGhJkLzXcVb"),
+        using("Read", "0a1b2c3d4e5f60718293"),
+        using("Read", "v1?key=short"),
+        using("Read", "page#part"),
+        using("Read", "KEY=value"),
+        using("Read", "C:\\Users\\ada\\notes.txt"),
+        using("Read", "two\nlines"),
+        using("Read", "x".repeat(129)),
+        using("Skill", "two words"),
+        using("Agent", secret),
+        using("two words", "a.ts"),
+        using("Read", "a.ts", `/${unlistedSecret}`),
+        using("Read", "a.ts", secret),
+        using("Read", "a.ts", "Dear Ada, this is between us."),
+        { ...evidence, sessionId: secret },
+        { ...evidence, parentSessionId: "between us" },
+        { ...evidence, lastActivityAt: "yesterday" }
+      ]) {
+        await expect(adapters.claudeInvocations.write(key, other)).rejects.toThrow();
+      }
+      expect(await readdir(join(documentPath(cacheDirectory), ".."))).toEqual([]);
+    });
+
+    it("keeps one whole document when runs overlap", async () => {
+      const { cacheDirectory } = await isolatedStore();
+      const versions = Array.from({ length: 8 }, (_, index) => ({
+        ...evidence,
+        names: ["Read", `file-${index}.ts`, "/compact"]
+      }));
+      await Promise.all(versions.map((version) => (
+        createProjectIndexAdapters({ cacheDirectory }).claudeInvocations.write(key, version)
+      )));
+      const read = await createProjectIndexAdapters({ cacheDirectory }).claudeInvocations.read(key);
+      expect(versions).toContainEqual(read);
+      expect(await readdir(join(documentPath(cacheDirectory), ".."))).toHaveLength(1);
+    });
+
+    it("forgets transcripts that are gone and everything an older version saved", async () => {
+      const { adapters, cacheDirectory } = await isolatedStore();
+      await adapters.claudeInvocations.keepOnly(new Set());
+      expect(await readdir(cacheDirectory)).toEqual([]);
+
+      const gone = "b".repeat(64);
+      await adapters.claudeInvocations.write(key, evidence);
+      await adapters.claudeInvocations.write({ ...key, pathHash: gone }, evidence);
+      const folder = join(documentPath(cacheDirectory), "..");
+      await writeFile(join(folder, `${gone}.json.1.killed.tmp`), "{", { mode: 0o600 });
+      const newer = `v${claudeInvocationEvidenceVersion + 1}`;
+      for (const other of ["v1", newer]) {
+        await mkdir(join(folder, "..", other), { mode: 0o700 });
+        await writeFile(join(folder, "..", other, `${pathHash}.json`), "{}", { mode: 0o600 });
+      }
+
+      await adapters.claudeInvocations.keepOnly(new Set([pathHash]));
+      expect(await readdir(folder)).toEqual([`${pathHash}.json`]);
+      expect((await readdir(join(folder, ".."))).sort()).toEqual([version, newer]);
+      expect(await adapters.claudeInvocations.read(key)).toEqual(evidence);
+    });
   });
 
   it("refuses an unsafe cache directory", async () => {

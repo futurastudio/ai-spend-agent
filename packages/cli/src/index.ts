@@ -274,6 +274,7 @@ import {
 const cliProjectIndexAdapters = createProjectIndexAdapters();
 const cliQualitativeIndex = cliProjectIndexAdapters.qualitative;
 const cliFinancialIndex = cliProjectIndexAdapters.financial;
+const cliClaudeInvocationIndex = cliProjectIndexAdapters.claudeInvocations;
 const improveRuntimeCommand = aibillImproveCommandV0();
 const actionRuntimeCommand = (args: string) => aibillCommandV0(args);
 
@@ -840,7 +841,8 @@ async function buildQuickstartGuidedExperience(input: {
         projectDir: rootPath,
         sinceIso,
         windowDays,
-        codexInvocationFiles: input.actionEvidence.codexInvocationFiles
+        codexInvocationFiles: input.actionEvidence.codexInvocationFiles,
+        claudeInvocationIndex: cliClaudeInvocationIndex
       }).catch(() => buildContextHealth({ calls, now: generatedAt, windowDays }))
     : undefined;
   const sessionVitals = calls.length > 0 ? extractSessionVitalsV0(calls) : undefined;
@@ -967,6 +969,7 @@ async function glanceCommand(args: ParsedArgs): Promise<CliResult> {
   const sinceIso = sinceIsoForDays(sinceDays);
   const [logs, actionEvidence] = await Promise.all([
     loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+      claudeInvocationIndex: cliClaudeInvocationIndex,
       claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
       codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
       geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR,
@@ -1027,7 +1030,8 @@ async function glanceCommand(args: ParsedArgs): Promise<CliResult> {
     projectDir: contextProjectDir,
     sinceIso,
     windowDays: sinceDays,
-    codexInvocationFiles: actionEvidence?.codexInvocationFiles
+    codexInvocationFiles: actionEvidence?.codexInvocationFiles,
+    claudeInvocationIndex: cliClaudeInvocationIndex
   }).catch(() => buildContextHealth({ calls: contextCalls, windowDays: sinceDays }));
   const actionVerificationProjection = await (async () => {
     if (!experimentProjectDir) return undefined;
@@ -1097,7 +1101,8 @@ async function contextHealthCommand(args: ParsedArgs, runtime: CliRuntimeOptions
     projectDir: resolve(args.path),
     sinceIso,
     windowDays: sinceDays,
-    codexInvocationFiles: logs.codexInvocationFiles
+    codexInvocationFiles: logs.codexInvocationFiles,
+    claudeInvocationIndex: cliClaudeInvocationIndex
   });
   const qualitativeCoverage = summarizeCliQualitativeCoverage(logs);
   return ok(args.json
@@ -1324,6 +1329,7 @@ async function loadInstantReadData(args: ParsedArgs): Promise<InstantReadData> {
   const [persisted, financialResult, actionResult] = await Promise.all([
     args.ignoreState ? Promise.resolve(undefined) : readPersistedSpend(resolve(args.path)),
     loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+      claudeInvocationIndex: cliClaudeInvocationIndex,
       claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
       codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
       geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR,
@@ -1524,7 +1530,8 @@ async function loadBroadScanEvidence(
         includeAllProjectMcp: true,
         sinceIso: sinceIsoForDays(sinceDays),
         windowDays: sinceDays,
-        codexInvocationFiles: instant.codexInvocationFiles
+        codexInvocationFiles: instant.codexInvocationFiles,
+        claudeInvocationIndex: cliClaudeInvocationIndex
       }).catch(() => undefined);
   // Sample dead-context is shown ONLY on the demo readout. A real readout
   // (local logs / connected billing) never gets fabricated waste injected —
@@ -2577,6 +2584,7 @@ async function doctorCommand(args: ParsedArgs, runtime: CliRuntimeOptions = {}):
     : "no state";
 
   const logs = await loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+    claudeInvocationIndex: cliClaudeInvocationIndex,
     claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
     codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
     geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR
@@ -2688,6 +2696,7 @@ async function doctorSourcesCommand(args: ParsedArgs): Promise<CliResult> {
   let localError: string | undefined;
   try {
     localLogs = await loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+      claudeInvocationIndex: cliClaudeInvocationIndex,
       claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
       codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
       geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR
@@ -3672,6 +3681,7 @@ async function collectAndPublishActivitySnapshot(input: {
   let scanError: string | undefined;
   try {
     logs = await loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+      claudeInvocationIndex: cliClaudeInvocationIndex,
       claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
       codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
       geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR,
@@ -4809,6 +4819,7 @@ async function runWatchCycle(stateDir: string, args: ParsedArgs): Promise<{ summ
       // Same freshness rule as quickstart/report: re-read local logs live,
       // never serve a stale snapshot.
       const logs = await loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+        claudeInvocationIndex: cliClaudeInvocationIndex,
         claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
         codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
         geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR
@@ -8158,7 +8169,8 @@ async function loadTokenVerificationObservation(
     projectDir: rootPath,
     sinceIso,
     windowDays,
-    codexInvocationFiles: logs.codexInvocationFiles
+    codexInvocationFiles: logs.codexInvocationFiles,
+    claudeInvocationIndex: cliClaudeInvocationIndex
   };
   const contextHealth = await loadContextHealth(calls, contextOptions).catch(() =>
     buildContextHealth({ calls, now: generatedAt, windowDays })
@@ -8484,6 +8496,7 @@ async function buildReportInput(
   // headline, while connected mode carries it into the saved report as a
   // separate API-equivalent comparison that is never added to billed cost.
   const freshFinancialLogs = await loadLocalAgentFinancialUsage({ financialIndex: cliFinancialIndex,
+    claudeInvocationIndex: cliClaudeInvocationIndex,
     claudeProjectsDir: process.env.AI_SPEND_CLAUDE_LOGS_DIR,
     codexSessionsDir: process.env.AI_SPEND_CODEX_LOGS_DIR,
     geminiSessionsDir: process.env.AI_SPEND_GEMINI_LOGS_DIR,
@@ -8596,7 +8609,8 @@ async function buildReportInput(
         includeAllProjectMcp: true,
         sinceIso,
         windowDays: sinceDays,
-        codexInvocationFiles: freshCodexInvocationFiles
+        codexInvocationFiles: freshCodexInvocationFiles,
+        claudeInvocationIndex: cliClaudeInvocationIndex
       }).catch(() => undefined)
     : undefined;
 
@@ -8622,7 +8636,8 @@ async function buildReportInput(
         includeAllProjectMcp: true,
         sinceIso,
         windowDays: sinceDays,
-        codexInvocationFiles: freshCodexInvocationFiles
+        codexInvocationFiles: freshCodexInvocationFiles,
+        claudeInvocationIndex: cliClaudeInvocationIndex
       }).catch(() => undefined)
     : undefined;
   const sessionVitals = actionPlanningCalls && actionPlanningCalls.length > 0

@@ -13,6 +13,7 @@ import {
   createProjectIndexAdapters,
   projectIndexFinancialParserVersion
 } from "./projectIndexStore.js";
+import { loadToolInvocations } from "./toolInvocations.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -310,6 +311,60 @@ describe("A2 budget exemption and per-project coverage", () => {
       .toEqual(cold.calls.map(({ workingDirectory: _w, workingDirectoryRef: _r, ...call }) => call));
     expect(warm.diagnostics).toEqual(cold.diagnostics);
     expect(warm.filesParsed).toBe(cold.filesParsed);
+  });
+
+  it("leaves the tool use of every transcript it read for the invocation loader", async () => {
+    const { home, cacheDirectory } = await isolatedHome();
+    const projects = join(home, ".claude", "projects");
+    const withTool = (id: string, text: string) => {
+      const line = JSON.parse(claudeTranscriptLine("2026-08-16T10:00:00.000Z"));
+      line.requestId = `request-${id}`;
+      line.message.id = `message-${id}`;
+      line.message.content = [
+        { type: "text", text },
+        { type: "tool_use", name: "Skill", input: { skill: `skill-${id}` } }
+      ];
+      return JSON.stringify(line);
+    };
+    // Usage is counted on lines that also end at a lone "\r", tool use on "\n"
+    // lines only. One pass has to keep both. U+2028 inside a text ends neither,
+    // though the readline of Node 24 takes it for a line end.
+    await writeFile(join(projects, "p1", "a.jsonl"), [
+      withTool("one", "plain"),
+      `${withTool("two", "windows")}\r`,
+      withTool("three", "line\u2028separator"),
+      withTool("four", "cut").replace(",", ",\r"),
+      "not json",
+      ""
+    ].join("\n"), { mode: 0o600 });
+    const { financial, claudeInvocations } = createProjectIndexAdapters({ cacheDirectory });
+    const written: string[] = [];
+    const claudeInvocationIndex = {
+      ...claudeInvocations,
+      write: async (...[key, evidence]: Parameters<typeof claudeInvocations.write>) => {
+        written.push(key.pathHash);
+        await claudeInvocations.write(key, evidence);
+      }
+    };
+    const base = {
+      claudeProjectsDir: projects,
+      codexSessionsDir: join(home, "no-codex-here"),
+      geminiSessionsDir: join(home, "no-gemini-here")
+    };
+    const usage = await loadLocalAgentFinancialUsage({
+      ...base,
+      financialIndex: financial,
+      claudeInvocationIndex
+    });
+    expect(usage.calls).toHaveLength(3);
+    expect(usage.sourceScans[0]?.malformedLines).toBe(3);
+    expect(usage).toEqual(await loadLocalAgentFinancialUsage(base));
+
+    const invocations = await loadToolInvocations({ ...base, claudeInvocationIndex });
+    expect(invocations.invokedSkills)
+      .toEqual(["skill-four", "skill-one", "skill-three", "skill-two"]);
+    expect(invocations).toEqual(await loadToolInvocations(base));
+    expect(written).toHaveLength(1);
   });
 
   it("keeps the loader and store financial parser versions in lockstep", () => {

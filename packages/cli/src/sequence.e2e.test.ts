@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "./index.js";
 
 /**
@@ -175,6 +175,107 @@ describe("command-sequence invariants (fixture logs, shared state)", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("source|model|client|project|agent|user|workspace|apiKey");
   });
+
+  it("context → glance → quickstart leave no key, no pasted text and nothing deleted in the private store", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "seq-private-"));
+    const store = await mkdtemp(join(tmpdir(), "seq-private-cache-"));
+    process.env.AIBILL_CACHE_DIR = store;
+    // A CLI keeps the store it started with, so this needs one of its own.
+    vi.resetModules();
+    const { runCli: run } = await import("./index.js");
+
+    const key = `sk-ant-api03-${"MADEUPKEY0".repeat(8)}`;
+    const address = "https://files.example/v1?key=MADEUPKEY1";
+    const pasted = "Dear Ada, this is PASTEDTEXT.\nIt stays between us, and it is long. ".repeat(5);
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+    const lines = (entries: object[]) => entries.map((entry) => JSON.stringify(entry)).join("\n");
+    const claudeDir = join(process.env.AI_SPEND_CLAUDE_LOGS_DIR!, "-Users-dev-myapp");
+    for (const [session, command, file] of [
+      ["clean", "/compact", "/Users/dev/myapp/notes.md"],
+      ["key-as-command", key, "/Users/dev/myapp/notes.md"],
+      ["text-as-command", pasted, "/Users/dev/myapp/notes.md"],
+      ["key-in-file", "/compact", `/tmp/${key}.txt`],
+      ["key-in-address", "/compact", address]
+    ]) {
+      const shared = { cwd: "/Users/dev/myapp", sessionId: session };
+      await writeFile(join(claudeDir, `${session}.jsonl`), lines([
+        {
+          ...shared,
+          type: "user",
+          timestamp: at(30),
+          message: { role: "user", content: `<command-name>${command}</command-name>` }
+        },
+        ...[1, 2].map((call) => ({
+          ...shared,
+          type: "assistant",
+          timestamp: at(30 - call),
+          requestId: `req-${session}-${call}`,
+          message: {
+            id: `msg-${session}-${call}`,
+            model: "claude-opus-4-8",
+            usage: { input_tokens: 1_000, output_tokens: 100 },
+            content: [{ type: "tool_use", name: "Read", input: { file_path: file } }]
+          }
+        }))
+      ]), "utf8");
+    }
+    const codexCall = (name: string, input: object) => ({
+      type: "response_item",
+      timestamp: at(20),
+      payload: { type: "function_call", name, arguments: JSON.stringify(input) }
+    });
+    await writeFile(join(process.env.AI_SPEND_CODEX_LOGS_DIR!, "rollout-names.jsonl"), lines([
+      { type: "session_meta", timestamp: at(21), payload: { id: "codex-1", cwd: "/Users/dev/myapp" } },
+      { type: "turn_context", timestamp: at(21), payload: { model: "gpt-5.6-codex", turn_id: "turn-1" } },
+      codexCall("read_file", { path: address }),
+      codexCall("read_file", { path: `/tmp/${key}.txt` }),
+      codexCall("Skill", { skill: key }),
+      {
+        type: "event_msg",
+        timestamp: at(19),
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: { input_tokens: 1_000, output_tokens: 100, total_tokens: 1_100 } }
+        }
+      }
+    ]), "utf8");
+
+    const savedToolUse = async (): Promise<string[]> => (
+      await readdir(join(store, "project-index-v2", "invocations"), { recursive: true })
+    ).filter((name) => name.endsWith(".json"));
+    const runAll = async (): Promise<string> => {
+      let printed = "";
+      for (const command of [["context", "--json"], ["glance"], ["--no-color"]]) {
+        const result = await run([...command, "--path", dir]);
+        expect(result.exitCode).toBe(0);
+        printed += result.stdout;
+      }
+      return printed;
+    };
+    const everythingSaved = async (): Promise<string> => (await Promise.all(
+      (await readdir(store, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => readFile(join(entry.parentPath, entry.name), "utf8"))
+    )).join("\n");
+
+    for (const round of ["first", "from the store"]) {
+      const printed = await runAll();
+      expect(printed, round).toContain("notes.md");
+      expect(printed, round).not.toMatch(/MADEUPKEY|PASTEDTEXT/);
+      const saved = await everythingSaved();
+      expect(saved, round).toContain("notes.md");
+      expect(saved, round).toContain('"agent":"codex"');
+      expect(saved, round).not.toMatch(/MADEUPKEY|PASTEDTEXT/);
+      // All but the two whose command isn't one; those are read again.
+      expect(await savedToolUse(), round).toHaveLength(4);
+    }
+
+    for (const session of ["key-in-file", "key-in-address"]) {
+      await rm(join(claudeDir, `${session}.jsonl`));
+    }
+    await runAll();
+    expect(await savedToolUse()).toHaveLength(2);
+  }, 30_000);
 
   it("empty bare → watch → report-card never introduces or persists sample data", async () => {
     process.env.AI_SPEND_CLAUDE_LOGS_DIR = await mkdtemp(join(tmpdir(), "seq-empty-claude-"));

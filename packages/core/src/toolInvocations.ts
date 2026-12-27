@@ -1,8 +1,24 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { constants as bufferConstants } from "node:buffer";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import {
+  hashOfId,
+  NONE,
+  type ClaudeEvidenceResponse,
+  type ClaudeInvocationEvidence,
+  type ClaudeInvocationIndexAdapter,
+  type ClaudeInvocationIndexKey,
+  type LineTime
+} from "./claudeInvocationEvidence.js";
 import { redactNameSecrets } from "./discovery.js";
-import { fileNameFrom } from "./transcriptFiles.js";
+import {
+  fileNameFrom,
+  parseJson,
+  qualitativeFileIdentity,
+  readLines,
+  transcriptPathHash
+} from "./transcriptFiles.js";
 import { safeUntrustedLabel, WITHHELD_FILE_LABEL } from "./untrustedLabel.js";
 import {
   claudeNativeResponseIdentity,
@@ -144,6 +160,8 @@ export type ToolInvocationOptions = {
    * summaries contain counts and basenames only, never raw transcript text.
    */
   codexInvocationFiles?: ParsedInvocationFile[];
+  /** Evidence of unchanged Claude Code transcripts saved by an earlier run. */
+  claudeInvocationIndex?: ClaudeInvocationIndexAdapter;
 };
 
 /** Parse ONE transcript's content. Exported for tests. Returns the per-file pieces the aggregator needs. */
@@ -151,12 +169,14 @@ export function parseClaudeCodeInvocations(
   content: string,
   sinceMs?: number
 ): ParsedInvocationFile {
-  return finishClaudeCodeInvocations(collectClaudeCodeInvocations(content, sinceMs));
+  const collector = createClaudeInvocationCollector();
+  for (const line of content.split("\n")) collector.consume(line, parseJson(line));
+  return finishClaudeCodeInvocations(claudeInvocationsInWindow(collector.finish(), sinceMs));
 }
 
 /** One `tool_use` block's privacy-safe evidence: names and a file basename, never input text. */
 type ClaudeToolUse = {
-  /** The block id, or the serialized block when it has none; dedupes copies across lines and files. */
+  /** Hash of the block id, or of the serialized block when it has none; dedupes copies across files. */
   key: string;
   name: string;
   skill?: string;
@@ -166,7 +186,7 @@ type ClaudeToolUse = {
 
 /** One Claude Code response (native identity) as one transcript shows it. */
 type ClaudeResponseEvidence = {
-  /** Native identity when the counted line carries one; the cross-file dedupe key. */
+  /** Hash of the native identity when there is one; the cross-file dedupe key. */
   crossFileKey?: string;
   /** The line carrying the response's final state fell inside the selected window. */
   inWindow: boolean;
@@ -178,16 +198,14 @@ type ClaudeResponseEvidence = {
   sessionId?: string;
   /** The transcript sits under a `subagents/` directory. */
   subagent: boolean;
-  /** Rank of the counted line so far; undefined while no line carried usage. */
-  rank?: ClaudeResponseLineRank;
-  /** Block keys already gathered across this response's lines. */
+  /** Keys of the blocks this response has. */
   seen: Set<string>;
   toolUses: ClaudeToolUse[];
   /** Another transcript holds the originating copy of this response. */
   duplicate: boolean;
 };
 
-/** The per-file pass over one Claude Code transcript, before cross-file dedupe. */
+/** One Claude Code transcript in the selected window, before cross-file dedupe. */
 type ClaudeInvocationCollection = {
   responses: ClaudeResponseEvidence[];
   commands: Set<string>;
@@ -201,45 +219,85 @@ type ClaudeInvocationCollection = {
 const EPOCH_ISO = new Date(0).toISOString();
 
 /**
- * One pass over the transcript. Each line is parsed once: a response's
+ * Collects one Claude Code transcript's evidence from its lines. A response's
  * counted line is the highest-ranked line carrying usage (`claudeResponseLineRank`,
  * ties keep the first, the rule `finalClaudeResponseLines` applies for the
- * financial reader), its first line when none carries usage; the window,
- * session and timestamp evidence come from that line, and the tool_use
- * blocks from every line.
+ * financial reader), its first line when none carries usage; the window and
+ * timestamp evidence come from that line, and the tool_use blocks from every
+ * line.
  */
-function collectClaudeCodeInvocations(
-  content: string,
-  sinceMs?: number,
-  subagentPath = false
-): ClaudeInvocationCollection {
-  const byIdentity = new Map<string, ClaudeResponseEvidence>();
-  const responses: ClaudeResponseEvidence[] = [];
-  const commands = new Set<string>();
-  let compactionEvents = 0;
+export function createClaudeInvocationCollector(): {
+  /** Takes the next line as it stands in the file, and what it parses to. */
+  consume: (line: string, entry: unknown) => void;
+  finish: () => ClaudeInvocationEvidence;
+} {
+  type OpenResponse = {
+    evidence: ClaudeEvidenceResponse;
+    /** Rank of the counted line so far; undefined while no line carried usage. */
+    rank?: ClaudeResponseLineRank;
+    /** Block keys already gathered across this response's lines. */
+    seen: Set<string>;
+  };
+  const byIdentity = new Map<string, OpenResponse>();
+  const names = new Map<string, number>();
+  const responses: ClaudeEvidenceResponse[] = [];
+  const commands: ClaudeInvocationEvidence["commands"] = [];
+  const compactions: LineTime[] = [];
+  let characters = 0;
   let sessionId: string | undefined;
   let lastActivityAt: string | undefined;
   let isSubagent = false;
   let parentSessionId: string | undefined;
-  let transcriptStartedAt: string | undefined;
-  const newResponse = (): ClaudeResponseEvidence => ({
-    inWindow: false,
-    timestamp: EPOCH_ISO,
-    subagent: subagentPath,
-    seen: new Set<string>(),
-    toolUses: [],
-    duplicate: false
-  });
+  let startedAt: number | undefined;
 
-  for (const line of content.split("\n")) {
-    if (!line.trim()) continue;
-    let entry: unknown;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
+  const positionOf = (name: string): number => {
+    const known = names.get(name);
+    if (known !== undefined) return known;
+    names.set(name, names.size);
+    return names.size - 1;
+  };
+
+  const consumeResponseLine = (entry: Record<string, unknown>, at: LineTime): void => {
+    const message = isRecord(entry.message) ? entry.message : undefined;
+    if (!message) return;
+    // "<synthetic>" marks Claude Code internal placeholder messages, not API calls.
+    if (stringOf(message.model) === "<synthetic>") return;
+    // The native identity alone: a fork writes the parent's responses under a
+    // new session id, and the financial reader counts such a copy once.
+    const identity = claudeNativeResponseIdentity(message, entry)?.localDedupeKey;
+    const prior = identity ? byIdentity.get(identity) : undefined;
+    const response: OpenResponse = prior ?? {
+      evidence: [identity ? hashOfId(identity) : null, null, []],
+      seen: new Set<string>()
+    };
+    if (!prior) {
+      if (identity) byIdentity.set(identity, response);
+      responses.push(response.evidence);
     }
-    if (!isRecord(entry)) continue;
+    // One content block per streamed line: gather the response's tool_use
+    // blocks from every line it was written on.
+    eachNewClaudeToolUse(message, response.seen, (block, key) => {
+      const name = stringOf(block.name);
+      const used = name && usedByClaudeTool(name, block);
+      response.evidence[2].push([
+        hashOfId(key),
+        name ? positionOf(name) : NONE,
+        used ? positionOf(used) : NONE
+      ]);
+    });
+    const usage = isRecord(message.usage) ? message.usage : undefined;
+    const rank = usage ? claudeResponseLineRank(message, usage) : undefined;
+    const countedLine = rank
+      ? !response.rank || outranks(rank, response.rank)
+      : !prior;
+    if (!countedLine) return;
+    if (rank) response.rank = rank;
+    response.evidence[1] = at;
+  };
+
+  const consume = (line: string, entry: unknown): void => {
+    characters += line.length + 1;
+    if (!isRecord(entry)) return;
     sessionId = stringOf(entry.sessionId) ?? sessionId;
     if (entry.isSidechain === true) isSubagent = true;
     parentSessionId = stringOf(entry.parentSessionId) ?? parentSessionId;
@@ -247,89 +305,95 @@ function collectClaudeCodeInvocations(
     if (timestamp && (!lastActivityAt || timestamp > lastActivityAt)) {
       lastActivityAt = timestamp;
     }
-
-    // A selected window requires dated evidence. Undated lines cannot prove an
-    // invocation occurred inside that window and must not create removal-safe
-    // coverage by accident.
     const timestampMs = Date.parse(timestamp ?? "");
-    const inWindow = typeof sinceMs !== "number" || (Number.isFinite(timestampMs) && timestampMs >= sinceMs);
+    const at = Number.isFinite(timestampMs) ? timestampMs : null;
     // The file's first dated line, whatever its kind: a fork's file opens at
     // fork time, after every response it copied.
-    if (!transcriptStartedAt && Number.isFinite(timestampMs)) {
-      transcriptStartedAt = new Date(timestampMs).toISOString();
-    }
+    if (at !== null) startedAt ??= at;
 
     if (entry.type === "assistant") {
-      const message = isRecord(entry.message) ? entry.message : undefined;
-      if (!message) continue;
-      // "<synthetic>" marks Claude Code internal placeholder messages, not API calls.
-      if (stringOf(message.model) === "<synthetic>") continue;
-      const identity = claudeNativeResponseIdentity(message, entry);
-      const prior = identity ? byIdentity.get(identity.localDedupeKey) : undefined;
-      const response = prior ?? newResponse();
-      if (!prior) {
-        if (identity) byIdentity.set(identity.localDedupeKey, response);
-        responses.push(response);
-      }
-      // One content block per streamed line: gather the response's tool_use
-      // blocks from every line it was written on.
-      eachNewClaudeToolUse(message, response.seen, (block, key) => {
-        const toolUse = claudeToolUseOf(block, key);
-        if (toolUse) response.toolUses.push(toolUse);
-      });
-      const usage = isRecord(message.usage) ? message.usage : undefined;
-      const rank = usage ? claudeResponseLineRank(message, usage) : undefined;
-      const countedLine = rank
-        ? !response.rank || outranks(rank, response.rank)
-        : !prior;
-      if (!countedLine) continue;
-      if (rank) response.rank = rank;
-      response.inWindow = inWindow;
-      response.timestamp = Number.isFinite(timestampMs) ? new Date(timestampMs).toISOString() : EPOCH_ISO;
-      // The native identity alone: a fork writes the parent's responses under
-      // a new session id, and the financial reader counts such a copy once.
-      response.crossFileKey = identity?.localDedupeKey;
-      continue;
+      consumeResponseLine(entry, at);
+      return;
     }
-
-    if (!inWindow) continue;
-    if (isClaudeCompactionEntry(entry)) compactionEvents += 1;
+    if (isClaudeCompactionEntry(entry)) compactions.push(at);
     // Slash commands surface in user lines as "<command-name>/foo</command-name>".
     if (entry.type === "user") {
-      for (const cmd of slashCommandsFrom(entry)) commands.add(cmd);
+      for (const command of slashCommandsFrom(entry)) commands.push([at, positionOf(command)]);
     }
-  }
-  for (const response of responses) {
-    if (transcriptStartedAt) response.transcriptStartedAt = transcriptStartedAt;
-    if (sessionId) response.sessionId = sessionId;
-  }
+  };
 
+  const finish = (): ClaudeInvocationEvidence => {
+    // A transcript too long for one string has never been counted here.
+    if (characters > bufferConstants.MAX_STRING_LENGTH) return createClaudeInvocationCollector().finish();
+    return {
+      ...(sessionId ? { sessionId } : {}),
+      ...(parentSessionId ? { parentSessionId } : {}),
+      isSubagent,
+      ...(lastActivityAt ? { lastActivityAt } : {}),
+      ...(startedAt === undefined ? {} : { startedAt }),
+      names: [...names.keys()],
+      compactions,
+      commands,
+      responses
+    };
+  };
+
+  return { consume, finish };
+}
+
+/** The skill, subagent or file basename a `tool_use` block names, never other input text. */
+function usedByClaudeTool(name: string, block: Record<string, unknown>): string | undefined {
+  const input = isRecord(block.input) ? block.input : undefined;
+  if (!input) return undefined;
+  if (name === "Skill") return stringOf(input.skill);
+  if (name === "Task" || name === "Agent") return stringOf(input.subagent_type);
+  return explicitReadFile(name, input);
+}
+
+/** What one transcript's evidence shows of the selected window. */
+function claudeInvocationsInWindow(
+  evidence: Readonly<ClaudeInvocationEvidence>,
+  sinceMs: number | undefined,
+  subagentPath = false
+): ClaudeInvocationCollection {
+  const { names, sessionId } = evidence;
+  // A selected window requires dated evidence. Undated lines cannot prove an
+  // invocation occurred inside that window and must not create removal-safe
+  // coverage by accident.
+  const isInWindow = (at: LineTime): boolean => (
+    typeof sinceMs !== "number" || (at !== null && at >= sinceMs)
+  );
+  const transcriptStartedAt = evidence.startedAt === undefined
+    ? undefined
+    : new Date(evidence.startedAt).toISOString();
   return {
-    responses,
-    commands,
-    compactionEvents,
+    responses: evidence.responses.map(([id, at, toolUses]) => ({
+      crossFileKey: id ?? undefined,
+      inWindow: isInWindow(at),
+      timestamp: at === null ? EPOCH_ISO : new Date(at).toISOString(),
+      transcriptStartedAt,
+      sessionId,
+      subagent: subagentPath,
+      seen: new Set(toolUses.map(([key]) => key)),
+      toolUses: toolUses
+        .filter(([, tool]) => tool !== NONE)
+        .map(([key, tool, used]) => claudeToolUseOf(key, names[tool], used === NONE ? undefined : names[used])),
+      duplicate: false
+    })),
+    commands: new Set(evidence.commands.filter(([at]) => isInWindow(at)).map(([, command]) => names[command])),
+    compactionEvents: evidence.compactions.filter(isInWindow).length,
     sessionId,
-    lastActivityAt,
-    isSubagent,
-    parentSessionId
+    lastActivityAt: evidence.lastActivityAt,
+    isSubagent: evidence.isSubagent,
+    parentSessionId: evidence.parentSessionId
   };
 }
 
-function claudeToolUseOf(block: Record<string, unknown>, key: string): ClaudeToolUse | undefined {
-  const name = stringOf(block.name);
-  if (!name) return undefined;
-  const input = isRecord(block.input) ? block.input : undefined;
-  const toolUse: ClaudeToolUse = { key, name };
-  if (name === "Skill") {
-    const skill = input && stringOf(input.skill);
-    if (skill) toolUse.skill = skill;
-  } else if (name === "Task" || name === "Agent") {
-    const subagent = input && stringOf(input.subagent_type);
-    if (subagent) toolUse.subagent = subagent;
-  }
-  const readFile = input && explicitReadFile(name, input);
-  if (readFile) toolUse.readFile = readFile;
-  return toolUse;
+function claudeToolUseOf(key: string, name: string, used: string | undefined): ClaudeToolUse {
+  if (!used) return { key, name };
+  if (name === "Skill") return { key, name, skill: used };
+  if (name === "Task" || name === "Agent") return { key, name, subagent: used };
+  return { key, name, readFile: used };
 }
 
 /**
@@ -748,16 +812,11 @@ export async function loadToolInvocations(options: ToolInvocationOptions = {}): 
   // Files are read in path order; owner ties between equal copies of a
   // response are broken by session id (`dedupeClaudeResponsesAcrossFiles`),
   // so the per-session counts are the same on every run and filesystem.
-  const claudeCollections: ClaudeInvocationCollection[] = [];
-  for (const file of (await listJsonlFiles(claudeDir)).sort()) {
-    const content = await readFile(file, "utf8").catch(() => "");
-    if (!content) continue;
-    claudeCollections.push(collectClaudeCodeInvocations(
-      content,
-      sinceMs,
-      file.split(/[\\/]/).includes("subagents")
-    ));
-  }
+  const claudeCollections = await loadClaudeInvocationCollections(
+    claudeDir,
+    sinceMs,
+    options.claudeInvocationIndex
+  );
   dedupeClaudeResponsesAcrossFiles(claudeCollections);
   for (const collection of claudeCollections) {
     const parsed = finishClaudeCodeInvocations(collection);
@@ -828,6 +887,73 @@ export async function loadToolInvocations(options: ToolInvocationOptions = {}): 
     },
     sessionSignals
   };
+}
+
+const INDEX_READS_AT_ONCE = 32;
+
+/**
+ * Every Claude Code transcript under a folder, in path order, also those the
+ * window can't reach: one of them may hold the originating copy of a response
+ * that a transcript in the window repeats.
+ */
+async function loadClaudeInvocationCollections(
+  claudeDir: string,
+  sinceMs: number | undefined,
+  index: ClaudeInvocationIndexAdapter | undefined
+): Promise<ClaudeInvocationCollection[]> {
+  const files = (await listJsonlFiles(claudeDir)).sort();
+  await index?.keepOnly(new Set(files.map(transcriptPathHash))).catch(() => undefined);
+  const collections: ClaudeInvocationCollection[] = [];
+  for (let start = 0; start < files.length; start += INDEX_READS_AT_ONCE) {
+    const batch = await Promise.all(
+      files.slice(start, start + INDEX_READS_AT_ONCE).map((file) => lookUpClaudeTranscript(file, index))
+    );
+    for (const transcript of batch) {
+      const evidence = transcript && (transcript.evidence ?? await readClaudeTranscript(transcript, index));
+      if (!evidence) continue;
+      const subagentPath = transcript.file.split(/[\\/]/).includes("subagents");
+      collections.push(claudeInvocationsInWindow(evidence, sinceMs, subagentPath));
+    }
+  }
+  return collections;
+}
+
+type ClaudeTranscript = {
+  file: string;
+  key: ClaudeInvocationIndexKey;
+  /** Present when the index already holds this exact version of the file. */
+  evidence?: ClaudeInvocationEvidence;
+};
+
+async function lookUpClaudeTranscript(
+  file: string,
+  index: ClaudeInvocationIndexAdapter | undefined
+): Promise<ClaudeTranscript | undefined> {
+  const metadata = await lstat(file).catch(() => undefined);
+  if (!metadata?.isFile()) return undefined;
+  const key = {
+    pathHash: transcriptPathHash(file),
+    fileIdentity: qualitativeFileIdentity(metadata)
+  };
+  return { file, key, evidence: await index?.read(key).catch(() => undefined) };
+}
+
+/** An unreadable transcript is no evidence, and a failing index never hides any. */
+async function readClaudeTranscript(
+  { file, key }: ClaudeTranscript,
+  index: ClaudeInvocationIndexAdapter | undefined
+): Promise<ClaudeInvocationEvidence | undefined> {
+  const collector = createClaudeInvocationCollector();
+  try {
+    await readLines(file, (line) => collector.consume(line, parseJson(line)));
+  } catch {
+    return undefined;
+  }
+  const evidence = collector.finish();
+  // Saved under the identity seen before the read: a transcript that grew
+  // meanwhile has a new identity and is read again next time.
+  await index?.write(key, evidence).catch(() => undefined);
+  return evidence;
 }
 
 type HostInvocationAccumulator = {

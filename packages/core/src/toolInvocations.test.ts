@@ -1,9 +1,16 @@
+import { constants } from "node:buffer";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  isWholeClaudeInvocationEvidence,
+  type ClaudeInvocationEvidence,
+  type ClaudeInvocationIndexAdapter
+} from "./claudeInvocationEvidence.js";
+import {
+  createClaudeInvocationCollector,
   loadToolInvocations,
   parseClaudeCodeInvocations,
   parseCodexInvocations
@@ -23,6 +30,26 @@ function assistantLine(
     message: { id, model: "claude-opus-4-8", role: "assistant", content: blocks },
     ...extra
   });
+}
+
+/** Holds evidence as JSON text, as the private store does. */
+function memoryIndex(): ClaudeInvocationIndexAdapter & { saved: Map<string, string> } {
+  const saved = new Map<string, string>();
+  return {
+    saved,
+    read: async (key) => {
+      const text = saved.get(`${key.pathHash} ${key.fileIdentity}`);
+      return text ? JSON.parse(text) as ClaudeInvocationEvidence : undefined;
+    },
+    write: async (key, evidence) => {
+      saved.set(`${key.pathHash} ${key.fileIdentity}`, JSON.stringify(evidence));
+    },
+    keepOnly: async (pathHashes) => {
+      for (const name of saved.keys()) {
+        if (!pathHashes.has(name.split(" ")[0]!)) saved.delete(name);
+      }
+    }
+  };
 }
 
 describe("parseClaudeCodeInvocations", () => {
@@ -789,6 +816,7 @@ describe("loadToolInvocations across parent and sub-agent transcripts", () => {
   });
   const subagentTranscript = `${forkedCopy}\n${streamedFixture.replaceAll("fixture-session", "session-a")}`;
 
+  /** The answer from the files alone, once no part of them saved by an earlier run gives another one. */
   async function summarize(
     projectFiles: Record<string, string>,
     sinceIso?: string
@@ -801,11 +829,25 @@ describe("loadToolInvocations across parent and sub-agent transcripts", () => {
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, content);
       }
-      return await loadToolInvocations({
+      const load = (claudeInvocationIndex?: ClaudeInvocationIndexAdapter) => loadToolInvocations({
         claudeProjectsDir: join(dir, "projects"),
         codexSessionsDir: join(dir, "no-codex"),
-        ...(sinceIso ? { sinceIso } : {})
+        ...(sinceIso ? { sinceIso } : {}),
+        claudeInvocationIndex
       });
+      const summary = await load();
+      const index = memoryIndex();
+      await load(index);
+      const saved = [...index.saved];
+      expect(saved).toHaveLength(Object.keys(projectFiles).length);
+      for (let part = 0; part < 2 ** saved.length; part += 1) {
+        index.saved.clear();
+        saved.forEach(([name, evidence], position) => {
+          if (part & (1 << position)) index.saved.set(name, evidence);
+        });
+        expect(await load(index)).toEqual(summary);
+      }
+      return summary;
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -939,5 +981,185 @@ describe("loadToolInvocations across parent and sub-agent transcripts", () => {
       "z.jsonl": `${sameOpening.replace("zeta", "alpha")}\n${placeholder.replace("session-a", "alpha")}\n${finalLine.replace("session-a", "alpha")}\n`
     });
     expect(tied.sessionSignals?.map((signal) => signal.sessionId)).toEqual(["alpha"]);
+  });
+});
+
+describe("Claude Code invocation evidence", () => {
+  const at = (minute: number) => (
+    new Date(Date.parse("2026-06-16T12:00:00.000Z") + minute * 60_000).toISOString()
+  );
+  const read = (file: string, id?: string) => (
+    { type: "tool_use", ...(id ? { id } : {}), name: "Read", input: { file_path: `/private/project/${file}` } }
+  );
+  const lines = [
+    JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      timestamp: at(0),
+      sessionId: "session-1",
+      isSidechain: true,
+      parentSessionId: "parent-1"
+    }),
+    // One response on two lines, which counts from its first one.
+    assistantLine("msg_first", "req_first", [read("a.ts", "toolu_first")], { timestamp: at(1) }),
+    assistantLine("msg_first", "req_first", [read("a.ts", "toolu_second")], { timestamp: at(3) }),
+    JSON.stringify({ type: "user", timestamp: at(4), message: { content: "<command-name>/verify</command-name>" } }),
+    assistantLine("msg_second", "req_second", [
+      { type: "tool_use", id: "toolu_mcp", name: "mcp__github__create_issue", input: {} },
+      { type: "tool_use", id: "toolu_skill", name: "Skill", input: { skill: "deep-research" } },
+      { type: "tool_use", id: "toolu_agent", name: "Agent", input: { subagent_type: "reviewer" } },
+      { type: "tool_use", id: "toolu_bash", name: "Bash", input: { command: "cat secret.txt" } }
+    ], { timestamp: at(5) }),
+    // No id at all: never a copy of anything.
+    JSON.stringify({ type: "assistant", timestamp: at(6), message: { content: [read("a.ts")] } }),
+    JSON.stringify({ type: "assistant", timestamp: at(7), message: { content: [read("a.ts")] } }),
+    assistantLine("msg_undated", "req_undated", [read("undated.ts", "toolu_undated")], { timestamp: "not a time" }),
+    JSON.stringify({ type: "system", subtype: "compacted", timestamp: at(8) })
+  ];
+  const transcript = `${lines.join("\n")}\n{ torn`;
+  const collected = (): ClaudeInvocationEvidence => {
+    const collector = createClaudeInvocationCollector();
+    for (const line of lines) collector.consume(line, JSON.parse(line));
+    return JSON.parse(JSON.stringify(collector.finish())) as ClaudeInvocationEvidence;
+  };
+
+  it("counts for every window what its lines say", () => {
+    const seen = (sinceMs?: number) => {
+      const parsed = parseClaudeCodeInvocations(transcript, sinceMs);
+      return {
+        turns: parsed.assistantTurns,
+        reads: Object.fromEntries(parsed.contextSignal.fileReads.map(({ name, count }) => [name, count])),
+        named: [...parsed.invokedMcpTools, ...parsed.invokedSkills, ...parsed.invokedSubagents],
+        commands: parsed.invokedCommands,
+        compactions: parsed.contextSignal.compactionEvents
+      };
+    };
+    const named = ["mcp__github__create_issue", "deep-research", "reviewer"];
+    expect(seen()).toEqual({
+      turns: 5, reads: { "a.ts": 4, "undated.ts": 1 }, named, commands: ["/verify"], compactions: 2
+    });
+    expect(seen(Date.parse(at(1)))).toEqual({
+      turns: 4, reads: { "a.ts": 4 }, named, commands: ["/verify"], compactions: 1
+    });
+    expect(seen(Date.parse(at(2)))).toEqual({
+      turns: 3, reads: { "a.ts": 2 }, named, commands: ["/verify"], compactions: 1
+    });
+    expect(seen(Date.parse(at(6)))).toEqual({
+      turns: 2, reads: { "a.ts": 2 }, named: [], commands: [], compactions: 1
+    });
+    expect(seen(Date.parse(at(9)))).toEqual({
+      turns: 0, reads: {}, named: [], commands: [], compactions: 0
+    });
+  });
+
+  it("holds names, hashes and times, never a path, a text or a provider's id", () => {
+    const text = JSON.stringify(collected());
+    expect(text).toContain("a.ts");
+    for (const kept of ["/private/project", "secret.txt", "msg_first", "req_first", "toolu_first"]) {
+      expect(text).not.toContain(kept);
+    }
+  });
+
+  it("counts nothing of a transcript too long for one string", () => {
+    const collector = createClaudeInvocationCollector();
+    collector.consume(lines[1]!, JSON.parse(lines[1]!));
+    expect(collector.finish().responses).toHaveLength(1);
+    collector.consume({ length: constants.MAX_STRING_LENGTH } as string, undefined);
+    expect(collector.finish()).toEqual(createClaudeInvocationCollector().finish());
+  });
+
+  it("recognizes damaged evidence", () => {
+    const evidence = collected();
+    expect(isWholeClaudeInvocationEvidence(evidence)).toBe(true);
+    const hash = "h".repeat(22);
+    for (const damage of [
+      { names: evidence.names.slice(0, -1) },
+      { startedAt: 9e15 },
+      { compactions: ["now"] },
+      { commands: [[0, -1]] },
+      { commands: [[0]] },
+      { commands: [null] },
+      { responses: [null] },
+      { responses: [["msg_first", 0, []]] },
+      { responses: [[hash, "now", []]] },
+      { responses: [[hash, 0]] },
+      { responses: [[hash, 0, [null]]] },
+      { responses: [[hash, 0, [["toolu_first", 0, 0]]]] },
+      { responses: [[hash, 0, [[hash, 0.5, 0]]]] },
+      { responses: [[hash, 0, [[hash, 0, 99]]]] }
+    ]) {
+      expect(isWholeClaudeInvocationEvidence({ ...evidence, ...damage } as ClaudeInvocationEvidence))
+        .toBe(false);
+    }
+  });
+
+  it("reads a transcript again only when the file changed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tool-inv-index-"));
+    try {
+      const file = join(root, "session.jsonl");
+      await writeFile(file, transcript, "utf8");
+      const index = memoryIndex();
+      let writes = 0;
+      const claudeInvocationIndex: ClaudeInvocationIndexAdapter = {
+        ...index,
+        write: async (key, evidence) => {
+          writes += 1;
+          await index.write(key, evidence);
+        }
+      };
+      const base = { claudeProjectsDir: root, codexSessionsDir: join(root, "none") };
+      const load = async (sinceIso?: string) => {
+        const window = sinceIso ? { sinceIso } : {};
+        const indexed = await loadToolInvocations({ ...base, ...window, claudeInvocationIndex });
+        expect(indexed).toEqual(await loadToolInvocations({ ...base, ...window }));
+        return indexed;
+      };
+
+      expect((await load()).totalAssistantTurns).toBe(5);
+      await load(at(4));
+      await load(at(2));
+      expect(writes).toBe(1);
+
+      await appendFile(file, `\n${assistantLine("msg_new", "req_new", [read("c.ts", "toolu_new")])}\n`);
+      expect((await load()).totalAssistantTurns).toBe(6);
+      expect(writes).toBe(2);
+
+      // Rewritten to the same length with the old times put back.
+      const before = await stat(file);
+      await writeFile(file, " ".repeat(before.size), "utf8");
+      await utimes(file, before.atime, before.mtime);
+      expect((await load()).totalAssistantTurns).toBe(0);
+      expect(writes).toBe(3);
+
+      await writeFile(file, lines[1]!, "utf8");
+      expect((await load()).totalAssistantTurns).toBe(1);
+      expect(writes).toBe(4);
+
+      expect(index.saved.size).toBe(4);
+      await rm(file);
+      expect((await load()).totalAssistantTurns).toBe(0);
+      expect(index.saved.size).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("answers from the transcript when the index fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tool-inv-index-"));
+    try {
+      await writeFile(join(root, "session.jsonl"), transcript, "utf8");
+      const summary = await loadToolInvocations({
+        claudeProjectsDir: root,
+        codexSessionsDir: join(root, "none"),
+        claudeInvocationIndex: {
+          read: async () => { throw new Error("unreadable"); },
+          write: async () => { throw new Error("disk full"); },
+          keepOnly: async () => { throw new Error("read-only"); }
+        }
+      });
+      expect(summary.totalAssistantTurns).toBe(5);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

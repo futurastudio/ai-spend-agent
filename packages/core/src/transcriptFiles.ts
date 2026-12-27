@@ -1,5 +1,32 @@
+import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
+
+type FileChangeMetadata = {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  birthtimeMs: number;
+};
+
+/** Changes whenever a file was appended to, rewritten, truncated, replaced or restored. */
+export function qualitativeFileIdentity(metadata: FileChangeMetadata): string {
+  return [
+    metadata.dev,
+    metadata.ino,
+    metadata.size,
+    metadata.mtimeMs,
+    metadata.ctimeMs,
+    metadata.birthtimeMs
+  ].join(":");
+}
+
+/** Opaque name of a transcript in the private project index. */
+export function transcriptPathHash(filePath: string): string {
+  return createHash("sha256").update(resolve(filePath)).digest("hex");
+}
 
 /**
  * The name of a file a tool was given. A web address loses its sign-in, query

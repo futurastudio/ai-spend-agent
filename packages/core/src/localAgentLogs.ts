@@ -25,7 +25,9 @@ import {
   tokenComponentOf,
   type ClaudeResponseLineRank
 } from "./claudeResponseLines.js";
+import type { ClaudeInvocationIndexAdapter } from "./claudeInvocationEvidence.js";
 import {
+  createClaudeInvocationCollector,
   createCodexInvocationCollector,
   isCodexInvocationCollectorSnapshot,
   type CodexInvocationCollectorSnapshot,
@@ -35,7 +37,9 @@ import {
 import {
   fileNameFrom,
   parseJson,
-  readLines
+  qualitativeFileIdentity,
+  readLines,
+  transcriptPathHash
 } from "./transcriptFiles.js";
 import {
   localAgentFormatDescriptor,
@@ -613,6 +617,11 @@ export type LocalAgentFinancialLogOptions = Omit<
   workspaceDailyFacts?: boolean;
   /** Workspace-only exclusive event-time bound, normally the start of the current UTC day. */
   untilIso?: string;
+  /**
+   * Where to leave the tool use seen in every Claude Code transcript this run
+   * reads for usage anyway, so that `loadToolInvocations` need not read it too.
+   */
+  claudeInvocationIndex?: ClaudeInvocationIndexAdapter;
 };
 
 export type LocalAgentLogDiagnosticCode =
@@ -2502,7 +2511,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
   validateLocalAgentFormatDescriptors(registry.map((entry) => entry.descriptor));
   // Cumulative financial caches cannot supply event-day deltas. Keep their semantics unchanged.
   if (options.workspaceDailyFacts) {
-    options = { ...options, financialIndex: undefined };
+    options = { ...options, financialIndex: undefined, claudeInvocationIndex: undefined };
     registry = registry.filter(runtime => runtime.descriptor.id === "claude-code" || runtime.descriptor.id === "codex");
   }
   const home = homedir();
@@ -2518,6 +2527,10 @@ export async function loadLocalAgentFinancialUsageWithFormats(
     const root = localAgentFormatRoot(descriptor, options, home);
     const candidateFiles = (await listFormatCandidateFiles(root, descriptor, scan, diagnostics))
       .filter((file) => matchesLocalAgentFormatFile(descriptor, file) || matchesLocalAgentCompressedFile(descriptor, file));
+    if (descriptor.id === "claude-code") {
+      await options.claudeInvocationIndex?.keepOnly(new Set(candidateFiles.map(transcriptPathHash)))
+        .catch(() => undefined);
+    }
 
     // Per-file financial cache (req 5's financial half). The newest file per
     // source always parses fresh: the active session's evidence — including
@@ -2588,7 +2601,10 @@ export async function loadLocalAgentFinancialUsageWithFormats(
       const diagnosticsBefore = diagnostics.length;
       const unreadableBefore = scan.unreadableFiles;
       const filesParsedBefore = scan.filesParsed;
-      const context = { filePath: file, sinceMs, untilMs, scan, diagnostics };
+      const invocations = descriptor.id === "claude-code" && options.claudeInvocationIndex
+        ? createClaudeInvocationCollector()
+        : undefined;
+      const context = { filePath: file, sinceMs, untilMs, scan, diagnostics, onLine: invocations?.consume };
       const parsedCalls = options.workspaceDailyFacts && descriptor.id === "codex"
         ? await readCodexDailyFinancialFile(context)
         : options.workspaceDailyFacts && descriptor.id === "claude-code"
@@ -2616,6 +2632,10 @@ export async function loadLocalAgentFinancialUsageWithFormats(
           calls: parsedCalls,
           diagnostics: parseDiagnostics
         }).catch(() => undefined);
+        if (invocations) {
+          await options.claudeInvocationIndex?.write(financialKey, invocations.finish())
+            .catch(() => undefined);
+        }
       }
     }
     reportCompressedUnsupported(scan, diagnostics);
@@ -2803,7 +2823,7 @@ function codexHeaderAttribution(
 export async function readClaudeCodeFinancialFileForRegistry(
   context: LocalAgentFormatFinancialFileContext & { untilMs?: number }, workspaceDailyFacts = false
 ): Promise<LocalAgentCall[]> {
-  const { filePath, sinceMs, untilMs, scan, diagnostics } = context;
+  const { filePath, sinceMs, untilMs, scan, diagnostics, onLine } = context;
   if (!await shouldStreamFile(filePath, sinceMs, "claude-code", scan, diagnostics)) {
     return [];
   }
@@ -2847,7 +2867,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
       }
       const prior = responses.get(identity.localDedupeKey);
       if (!prior || outranks(candidate.rank, prior.rank)) responses.set(identity.localDedupeKey, candidate);
-    });
+    }, onLine);
   } catch (error) {
     recordUnreadableFile("claude-code", scan, diagnostics, error);
     return [];
@@ -4183,24 +4203,6 @@ function qualitativeIndexKey(
   };
 }
 
-function qualitativeFileIdentity(metadata: {
-  dev: number;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
-  birthtimeMs: number;
-}): string {
-  return [
-    metadata.dev,
-    metadata.ino,
-    metadata.size,
-    metadata.mtimeMs,
-    metadata.ctimeMs,
-    metadata.birthtimeMs
-  ].join(":");
-}
-
 async function qualitativeIndexKeyStillCurrent(
   filePath: string,
   key: LocalAgentQualitativeIndexKey
@@ -4420,21 +4422,29 @@ function parseWorkspaceJsonRecord(text: string): { value: unknown } | undefined 
   try { return { value: JSON.parse(normalized) }; } catch { return undefined; }
 }
 
-/** Usage is counted on lines that also end at a lone "\r", as in Node's readline. */
+/**
+ * `onRecord` gets the records usage is counted on. Their lines also end at a
+ * lone "\r", as in Node's readline. `onLine` gets the plain "\n" lines, which
+ * is what tool use is counted on.
+ */
 async function streamJsonlRecords(
   file: string,
   onRecord: (entry: Record<string, unknown>) => void,
+  onLine?: (line: string, entry: unknown) => void
 ): Promise<StreamedJsonlResult> {
   let hadContent = false;
   let malformedLines = 0;
   await readLines(file, (line) => {
     hadContent = true;
-    for (const part of line.split("\r")) {
+    const parts = line.split("\r");
+    let entry: unknown;
+    for (const part of parts) {
       if (!part.trim()) continue;
-      const entry = parseJson(part);
+      entry = parseJson(part);
       if (entry === undefined) malformedLines += 1;
       else if (isRecord(entry)) onRecord(entry);
     }
+    onLine?.(line, parts.length === 1 ? entry : parseJson(line));
   });
   return { hadContent, malformedLines };
 }

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm, unlink, type FileHandle } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -34,6 +34,13 @@ import {
   type PersistedQualitativeKey,
   type QualitativeIndexCacheOptions
 } from "./qualitativeIndexCache.js";
+import {
+  claudeInvocationEvidenceVersion,
+  isWholeClaudeInvocationEvidence,
+  maySaveClaudeInvocations,
+  type ClaudeInvocationEvidence,
+  type ClaudeInvocationIndexAdapter
+} from "./claudeInvocationEvidence.js";
 
 export const projectIndexStoreDirectoryName = "project-index-v2";
 export const projectIndexStoreLockFileName = ".project-index-v2.lock";
@@ -42,6 +49,8 @@ export const projectIndexMaxDocumentBytes = 8 * 1_024 * 1_024;
 /** Null-window variant plus the newest bounded windows (BLOCKER-2 option i). */
 export const projectIndexMaxWindowedVariants = 4;
 export const projectIndexFinancialParserVersion = localAgentFinancialParserVersion;
+/** One folder per version, so that raising it leaves nothing older behind. */
+const invocationsDirectory = join("invocations", `v${claudeInvocationEvidenceVersion}`);
 
 /**
  * The financial value reuses the strict privacy-reduced v1 value contract.
@@ -129,6 +138,34 @@ const checkpointDocumentSchema = z.object({
   }).strict()
 }).strict();
 
+/**
+ * Tool use of one Claude Code transcript, in a file of its own: it changes on
+ * another schedule than the entry above, and may never push evidence out of
+ * it. What isn't plain names only is refused, for reading as for writing.
+ */
+const invocationDocumentSchema = z.object({
+  kind: z.literal("aibill.project_index_invocations"),
+  schemaVersion: z.literal(1),
+  agent: z.literal("claude-code"),
+  pathHash: z.string().regex(/^[a-f0-9]{64}$/),
+  fileIdentity: z.string().min(11).max(256),
+  evidenceVersion: z.literal(claudeInvocationEvidenceVersion),
+  evidence: z.object({
+    sessionId: z.string().optional(),
+    parentSessionId: z.string().optional(),
+    isSubagent: z.boolean(),
+    lastActivityAt: z.string().datetime({ offset: true }).optional(),
+    startedAt: z.number().optional(),
+    names: z.array(z.string()).max(10_000),
+    // Hundreds of thousands of entries: checked below without a schema for each.
+    compactions: z.custom<ClaudeInvocationEvidence["compactions"]>(Array.isArray),
+    commands: z.custom<ClaudeInvocationEvidence["commands"]>(Array.isArray),
+    responses: z.custom<ClaudeInvocationEvidence["responses"]>(Array.isArray)
+  }).strict().refine((evidence) => (
+    isWholeClaudeInvocationEvidence(evidence) && maySaveClaudeInvocations(evidence)
+  ))
+}).strict();
+
 const documentSchema = z.object({
   kind: z.literal("aibill.project_index_file"),
   schemaVersion: z.literal(2),
@@ -148,6 +185,7 @@ export type ProjectIndexFinancialAdapter = LocalAgentFinancialIndexAdapter;
 export type ProjectIndexAdapters = LocalAgentStreamCheckpointAdapter & {
   qualitative: LocalAgentQualitativeIndexAdapter;
   financial: ProjectIndexFinancialAdapter;
+  claudeInvocations: ClaudeInvocationIndexAdapter;
   readOwnership: (agent: ProjectIndexDocument["agent"], pathHash: string) => Promise<ProjectIndexOwnership | undefined>;
   writeOwnership: (
     agent: ProjectIndexDocument["agent"],
@@ -295,6 +333,49 @@ export function createProjectIndexAdapters(
           invalidate(cachePath);
         });
       }
+    },
+    claudeInvocations: {
+      read: async (key) => withStoreRoot(false, async (storeRoot) => {
+        const stored = invocationDocumentSchema.safeParse(
+          await readPrivateJson(join(storeRoot, invocationPath(assertPathHash(key.pathHash))))
+        );
+        return stored.success &&
+            stored.data.pathHash === key.pathHash &&
+            stored.data.fileIdentity === key.fileIdentity
+          ? stored.data.evidence
+          : undefined;
+      }).catch(swallowMissingStore),
+      write: async (key, evidence) => {
+        const document = invocationDocumentSchema.parse({
+          kind: "aibill.project_index_invocations",
+          schemaVersion: 1,
+          agent: "claude-code",
+          pathHash: key.pathHash,
+          fileIdentity: key.fileIdentity,
+          evidenceVersion: claudeInvocationEvidenceVersion,
+          evidence
+        });
+        const contents = `${JSON.stringify(document)}\n`;
+        assertDocumentFits(contents);
+        await withStoreRoot(true, async (storeRoot) => {
+          await writeJsonFileAtomically(join(storeRoot, invocationPath(key.pathHash)), contents);
+        });
+      },
+      keepOnly: async (pathHashes) => withStoreRoot(false, async (storeRoot) => {
+        const current = join(storeRoot, invocationsDirectory);
+        const versions = join(current, "..");
+        for (const name of await readdir(versions)) {
+          const version = /^v(\d+)$/.exec(name)?.[1];
+          if (version && Number(version) < claudeInvocationEvidenceVersion) {
+            await rm(join(versions, name), { recursive: true, force: true });
+          }
+        }
+        for (const name of await readdir(current)) {
+          // Also what a killed run left of a save: "HASH.json.PID.ID.tmp".
+          const pathHash = /^([a-f0-9]{64})\.json/.exec(name)?.[1];
+          if (pathHash && !pathHashes.has(pathHash)) await rm(join(current, name), { force: true });
+        }
+      }).catch(swallowMissingStore)
     },
     readOwnership: async (agent, pathHash) =>
       withStoreRoot(false, async (storeRoot) => {
@@ -535,6 +616,24 @@ function upsertQualitativeVariant(
 }
 
 async function readDocument(filePath: string): Promise<ProjectIndexDocument | undefined> {
+  const value = await readPrivateJson(filePath);
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const version = (value as Record<string, unknown>).schemaVersion;
+    if (typeof version === "number" && version > 2) {
+      // A newer store wrote this document. Fail closed instead of silently
+      // clobbering a future format with a v2 rewrite.
+      throw new QualitativeIndexCacheError(
+        "unsupported_version",
+        "Project index entry was written by a newer aibill version."
+      );
+    }
+  }
+  const parsed = documentSchema.safeParse(withoutOutdatedUsage(value));
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** One private file's JSON, or undefined when it is missing or torn. */
+async function readPrivateJson(filePath: string): Promise<unknown> {
   // O_NOFOLLOW is 0 on win32; the explicit lstat keeps symlink fail-closed
   // behavior identical on every platform.
   const linkInfo = await lstat(filePath).catch((error: unknown) => {
@@ -562,27 +661,13 @@ async function readDocument(filePath: string): Promise<ProjectIndexDocument | un
       if (result.bytesRead === 0) break;
       bytesRead += result.bytesRead;
     }
-    let value: unknown;
     try {
-      value = JSON.parse(bounded.subarray(0, bytesRead).toString("utf8"));
+      return JSON.parse(bounded.subarray(0, bytesRead).toString("utf8"));
     } catch {
       // Crash artifacts (zero-length or torn temp promoted by an interrupted
       // rename implementation) read as a miss, never as poison.
       return undefined;
     }
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      const version = (value as Record<string, unknown>).schemaVersion;
-      if (typeof version === "number" && version > 2) {
-        // A newer store wrote this document. Fail closed instead of silently
-        // clobbering a future format with a v2 rewrite.
-        throw new QualitativeIndexCacheError(
-          "unsupported_version",
-          "Project index entry was written by a newer aibill version."
-        );
-      }
-    }
-    const parsed = documentSchema.safeParse(withoutOutdatedUsage(value));
-    return parsed.success ? parsed.data : undefined;
   } catch (error) {
     if (isNodeError(error, "ENOENT")) return undefined;
     if (isNodeError(error, "ELOOP")) {
@@ -621,10 +706,14 @@ async function writeDocument(filePath: string, doc: ProjectIndexDocument): Promi
     fitted = { ...fitted, qualitative: fitted.qualitative.slice(0, -1) };
     contents = `${JSON.stringify(fitted)}\n`;
   }
+  assertDocumentFits(contents);
+  await writeJsonFileAtomically(filePath, contents);
+}
+
+function assertDocumentFits(contents: string): void {
   if (Buffer.byteLength(contents, "utf8") > projectIndexMaxDocumentBytes) {
     throw new QualitativeIndexCacheError("oversized", "Project index entry exceeds its private bound.");
   }
-  await writeJsonFileAtomically(filePath, contents);
 }
 
 /** fsync-before-rename atomic JSON write shared by entries and checkpoints. */
@@ -721,6 +810,10 @@ function checkpointPath(pathHash: string): string {
 
 function shardPath(pathHash: string): string {
   return join("entries", pathHash.slice(0, 2), `${pathHash}.json`);
+}
+
+function invocationPath(pathHash: string): string {
+  return join(invocationsDirectory, `${pathHash}.json`);
 }
 
 function parseQualitativeKey(key: Readonly<LocalAgentQualitativeIndexKey>): PersistedQualitativeKey {
