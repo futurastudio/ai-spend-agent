@@ -13,7 +13,7 @@ import {
   type TokenUsage
 } from "./modelPricing.js";
 import type { UsageRecord } from "./schema.js";
-import { redactSecrets } from "./discovery.js";
+import { redactNameSecrets, redactSecrets } from "./discovery.js";
 import {
   claudeNativeResponseIdentity,
   claudeResponseLineRank,
@@ -32,6 +32,7 @@ import {
   type ParsedInvocationFile,
   type ParsedInvocationWindowProof
 } from "./toolInvocations.js";
+import { fileNameFrom } from "./transcriptFiles.js";
 import {
   localAgentFormatDescriptor,
   localAgentFormatDescriptors,
@@ -5915,7 +5916,7 @@ function collectPatchFiles(value: string | undefined, counts: Map<string, number
 
 function addFile(value: string | undefined, counts: Map<string, number>): void {
   if (!value) return;
-  const file = basename(value.trim());
+  const file = redactNameSecrets(fileNameFrom(value.trim()));
   if (!file || file === "." || file === sep) return;
   counts.set(file, (counts.get(file) ?? 0) + 1);
 }

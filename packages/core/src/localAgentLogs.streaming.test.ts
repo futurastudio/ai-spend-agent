@@ -694,6 +694,48 @@ describe("A4b checkpointed streaming for oversized Codex rollouts", () => {
     expect(call.activity?.summary).toContain("landing page");
   });
 
+  it("never lets a key in a file, skill or agent name reach any store byte", async () => {
+    const { home, cacheDirectory, codexDir } = await isolatedFixture();
+    const secret = `sk-ant-api03-${"MADEUPKEY0".repeat(8)}`;
+    const call = (name: string, input: Record<string, unknown>) => JSON.stringify({
+      type: "response_item",
+      timestamp: "2026-08-17T10:04:00.000Z",
+      payload: { type: "function_call", name, arguments: JSON.stringify(input) }
+    });
+    const filler = Array.from({ length: 30 }, (_, index) => tokenCountLine(11 + (index % 40)));
+    await writeFile(join(codexDir, "rollout-stream-names.jsonl"), [
+      sessionMetaLine("/private/tmp/aibill-names"),
+      turnContextLine(1),
+      call("read_file", { path: "https://files.example/v1?key=MADEUPKEY1" }),
+      call("read_file", { path: `/tmp/${secret}.txt` }),
+      call("Skill", { skill: secret }),
+      call("spawn_agent", { task_name: secret }),
+      ...filler,
+      tokenCountLine(55)
+    ].join("\n") + "\n", { mode: 0o600 });
+    const options = loaderOptions(
+      home, codexDir, createProjectIndexAdapters({ cacheDirectory }),
+      { collectCodexInvocationEvidence: true }
+    );
+    const saved = async () => (await Promise.all(
+      (await readdir(cacheDirectory, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => readFile(join(entry.parentPath, entry.name), "utf8"))
+    )).join("\n");
+
+    // The first run ends in a checkpoint, the last one in the finished entry.
+    await loadLocalAgentUsage(options);
+    const checkpoint = await saved();
+    expect(checkpoint).toContain("aibill.project_index_checkpoint");
+    expect(checkpoint).not.toContain("MADEUPKEY");
+    const { final } = await runToConvergence(options);
+    const entry = await saved();
+    expect(entry).toContain("aibill.project_index_file");
+    expect(entry).not.toContain("MADEUPKEY");
+    expect(final.codexInvocationFiles![0]!.contextSignal.fileReads.map((file) => file.name))
+      .toEqual(["[REDACTED].txt", "v1"]);
+  });
+
   it("converges a rollout whose final line lacks a trailing newline (MAJOR-1)", async () => {
     const { home, cacheDirectory, codexDir } = await isolatedFixture();
     const filler: string[] = [];

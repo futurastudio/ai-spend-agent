@@ -387,6 +387,47 @@ describe("parseCodexInvocations", () => {
     });
   });
 
+  it("keeps keys out of the names an entry will hold", () => {
+    const secret = `sk-ant-api03-${"MADEUPKEY0".repeat(8)}`;
+    const call = (name: string, input: Record<string, unknown>) => JSON.stringify({
+      type: "response_item",
+      timestamp: "2026-06-16T12:00:01.000Z",
+      payload: { type: "function_call", name, arguments: JSON.stringify(input) }
+    });
+    const parsed = parseCodexInvocations([
+      JSON.stringify({
+        type: "turn_context",
+        timestamp: "2026-06-16T12:00:00.000Z",
+        payload: { model: "gpt-5.6-codex" }
+      }),
+      call("read_file", { path: "https://ada:pass@files.example/v1?key=MADEUPKEY1#MADEUPKEY1" }),
+      call("read_file", { path: "https://files.example/v1?key=MADEUPKEY2" }),
+      call("read_file", { path: "/repo/https://files.example/v1?key=MADEUPKEY2" }),
+      call("read_file", { path: "postgres://ada:pass#pass@db.example/v1" }),
+      call("read_file", { path: "postgres://ada:pass@pass/pass@db.example" }),
+      call("read_file", { path: "https:/ada:pass@db.example" }),
+      call("read_file", { path: "http://localhost:3000/@scope" }),
+      call("read_file", { path: "/repo/icon@2x.png" }),
+      call("read_file", { path: `/tmp/${secret}.txt` }),
+      call("read_file", { path: `/cache/v1%3Fkey%3D${secret}` }),
+      call("read_file", { path: "/repo/task-rename-the-settings-page.md" }),
+      call("read_file", { path: "/repo/issue #12?.md" }),
+      call("Skill", { skill: secret }),
+      call("spawn_agent", { task_name: secret })
+    ].join("\n"));
+    expect(parsed.contextSignal.fileReads).toEqual([
+      { name: "v1", count: 4 },
+      { name: "db.example", count: 2 },
+      { name: "[REDACTED].txt", count: 1 },
+      { name: "@scope", count: 1 },
+      { name: "icon@2x.png", count: 1 },
+      { name: "issue #12?.md", count: 1 },
+      { name: "task-rename-the-settings-page.md", count: 1 },
+      { name: "v1%3Fkey%3D[REDACTED]", count: 1 }
+    ]);
+    expect(JSON.stringify(parsed)).not.toMatch(/MADEUPKEY|pass/);
+  });
+
   it("excludes undated Codex entries from selected-window coverage", () => {
     const parsed = parseCodexInvocations([
       JSON.stringify({

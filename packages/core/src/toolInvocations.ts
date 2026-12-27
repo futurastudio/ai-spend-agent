@@ -1,6 +1,8 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
+import { redactNameSecrets } from "./discovery.js";
+import { fileNameFrom } from "./transcriptFiles.js";
 import { safeUntrustedLabel, WITHHELD_FILE_LABEL } from "./untrustedLabel.js";
 import {
   claudeNativeResponseIdentity,
@@ -629,7 +631,7 @@ export function createCodexInvocationCollector(
 
     if (payload.type === "message" && payload.role === "user") {
       for (const text of codexTextValues(payload.content)) {
-        const command = /^\s*\/([A-Za-z0-9:_-]+)/.exec(text)?.[1];
+        const command = nameOf(/^\s*\/([A-Za-z0-9:_-]+)/.exec(text)?.[1]);
         if (command) {
           commands.add(command);
           recordCountedTimestamp(entry);
@@ -641,7 +643,7 @@ export function createCodexInvocationCollector(
     if (payload.type !== "function_call" && payload.type !== "custom_tool_call") {
       return;
     }
-    const name = stringOf(payload.name);
+    const name = nameOf(payload.name);
     if (!name) return;
     counts.set(name, (counts.get(name) ?? 0) + 1);
     recordCountedTimestamp(entry);
@@ -649,13 +651,13 @@ export function createCodexInvocationCollector(
     if (name.startsWith("mcp__")) {
       mcpTools.add(name);
     } else if (name === "Skill") {
-      const skill = input && stringOf(input.skill);
+      const skill = input && nameOf(input.skill);
       if (skill) skills.add(skill);
     } else if (name === "Task" || name === "Agent" || name === "spawn_agent") {
       const subagent = input && (
-        stringOf(input.subagent_type) ??
-        stringOf(input.task_name) ??
-        stringOf(input.agent)
+        nameOf(input.subagent_type) ??
+        nameOf(input.task_name) ??
+        nameOf(input.agent)
       );
       if (subagent) subagents.add(subagent);
     }
@@ -916,6 +918,12 @@ function stringOf(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** A name from a Codex rollout. The private index saves it as it is. */
+function nameOf(value: unknown): string | undefined {
+  const name = stringOf(value);
+  return name && redactNameSecrets(name);
+}
+
 function codexToolInput(payload: Record<string, unknown>): Record<string, unknown> | undefined {
   const direct = isRecord(payload.input) ? payload.input : undefined;
   if (direct) return direct;
@@ -968,7 +976,7 @@ function explicitReadFile(
     stringOf(input.path) ??
     stringOf(input.file);
   if (!raw) return undefined;
-  const name = basename(raw);
+  const name = redactNameSecrets(fileNameFrom(raw));
   return name && name !== "." && name !== "/" ? name : undefined;
 }
 
