@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rm,
   stat,
   symlink,
   utimes,
@@ -529,6 +530,25 @@ describe("private qualitative index cache", () => {
       "-C", syntheticHome, "status", "--short", "--", ".aibill"
     ], { encoding: "utf8" });
     expect(stdout).toBe("");
+  });
+
+  it("saves below a damaged .git, but not below a repository Git can't reach", async () => {
+    const syntheticHome = await mkdtemp(join(tmpdir(), "aibill-qual-index-damaged-git-"));
+    await mkdir(join(syntheticHome, ".git"));
+    await writeFile(join(syntheticHome, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const adapter = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+
+    await adapter.write(key(), value());
+    await expect(adapter.read(key())).resolves.toBeDefined();
+    // Should the repository ever be mended, this keeps the cache out of it.
+    expect(await readFile(join(syntheticHome, ".aibill", ".gitignore"), "utf8"))
+      .toBe("*\n");
+
+    await rm(join(syntheticHome, ".git"), { recursive: true });
+    await writeFile(join(syntheticHome, ".git"), "gitdir: /nowhere/.git/worktrees/home\n");
+    const next = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+    await expect(next.read(key())).rejects.toMatchObject({ code: "unsafe_directory" });
+    await expect(next.write(key(), value())).rejects.toMatchObject({ code: "unsafe_directory" });
   });
 
   it("evicts old entries to the configured bounded count while retaining the new entry", async () => {

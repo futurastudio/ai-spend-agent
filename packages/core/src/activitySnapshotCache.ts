@@ -23,6 +23,7 @@ import {
   type ActivitySnapshot,
   type ActivitySnapshotRefreshErrorCode
 } from "./activitySnapshot.js";
+import { trackedByGit } from "./gitTracking.js";
 
 export const activitySnapshotCacheEnvironmentVariable = "AIBILL_CACHE_DIR";
 /** The v2 snapshot cache (C-lane §2.1). */
@@ -541,15 +542,13 @@ async function ensureDefaultCacheGitPrivacy(
   }
 
   const relativeDirectory = relative(gitRoot, aibillDirectory);
-  const tracked = await execFile("git", ["-C", gitRoot, "ls-files", "--", relativeDirectory], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024
-  }).then(({ stdout }) => stdout.trim()).catch(() => {
+  const tracked = await trackedByGit(gitRoot, relativeDirectory).catch(() => {
     throw new ActivitySnapshotCacheError(
       "unsafe_directory",
       "Private aibill cache tracking status could not be verified."
     );
   });
+  if (tracked === undefined) return;
   if (tracked) {
     throw new ActivitySnapshotCacheError("unsafe_directory", "Private aibill cache is already tracked by Git.");
   }
