@@ -581,7 +581,7 @@ async function readDocument(filePath: string): Promise<ProjectIndexDocument | un
         );
       }
     }
-    const parsed = documentSchema.safeParse(value);
+    const parsed = documentSchema.safeParse(withoutOutdatedUsage(value));
     return parsed.success ? parsed.data : undefined;
   } catch (error) {
     if (isNodeError(error, "ENOENT")) return undefined;
@@ -592,6 +592,21 @@ async function readDocument(filePath: string): Promise<ProjectIndexDocument | un
   } finally {
     await handle?.close().catch(() => undefined);
   }
+}
+
+/**
+ * Leaves out usage counted by another parser version, so that it is counted
+ * again. The schema would refuse the whole entry for it, and with that what a
+ * large Codex log took several runs to give.
+ */
+function withoutOutdatedUsage(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const { financial, ...rest } = value as {
+    financial?: { key?: { financialParserVersion?: unknown } };
+  };
+  return financial?.key?.financialParserVersion === projectIndexFinancialParserVersion
+    ? value
+    : rest;
 }
 
 async function writeDocument(filePath: string, doc: ProjectIndexDocument): Promise<void> {

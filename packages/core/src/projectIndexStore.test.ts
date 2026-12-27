@@ -177,6 +177,31 @@ describe("projectIndexStore", () => {
     expect(financialMiss).toBeUndefined();
   });
 
+  it("counts usage of another parser version again and keeps the rest of the entry", async () => {
+    const { adapters, cacheDirectory } = await isolatedStore();
+    await adapters.qualitative.write(qualitativeKey(), callValue("qualitative-row"));
+    await adapters.writeOwnership("codex", pathHash, {
+      status: "unknown",
+      fileIdentity: "1:2:3:4:5:6",
+      projectRefs: []
+    });
+    await adapters.financial.write(financialKey(), callValue("old-count"));
+    const shard = join(
+      cacheDirectory, "project-index-v2", "entries", pathHash.slice(0, 2), `${pathHash}.json`
+    );
+    const stored = JSON.parse(await readFile(shard, "utf8"));
+    stored.financial.key.financialParserVersion -= 1;
+    await writeFile(shard, JSON.stringify(stored), { mode: 0o600 });
+
+    const updated = createProjectIndexAdapters({ cacheDirectory });
+    expect(await updated.financial.read(financialKey())).toBeUndefined();
+    await updated.financial.write(financialKey(), callValue("new-count"));
+    expect((await updated.financial.read(financialKey()))?.calls[0]?.model).toBe("new-count");
+    expect((await updated.qualitative.read(qualitativeKey()))?.calls[0]?.model)
+      .toBe("qualitative-row");
+    expect((await updated.readOwnership("codex", pathHash))?.status).toBe("unknown");
+  });
+
   it("financial reads return clones — caller mutation never reaches the memo", async () => {
     const { adapters } = await isolatedStore();
     await adapters.financial.write(financialKey(), callValue("pristine"));

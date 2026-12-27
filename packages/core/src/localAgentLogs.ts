@@ -32,7 +32,11 @@ import {
   type ParsedInvocationFile,
   type ParsedInvocationWindowProof
 } from "./toolInvocations.js";
-import { fileNameFrom } from "./transcriptFiles.js";
+import {
+  fileNameFrom,
+  parseJson,
+  readLines
+} from "./transcriptFiles.js";
 import {
   localAgentFormatDescriptor,
   localAgentFormatDescriptors,
@@ -547,7 +551,10 @@ export type LocalAgentStreamCheckpointAdapter = {
 // Bumped to 6 when Claude Code calls gained `responseUnfinished`: cached v5
 // calls lack it, so a sub-agent's unfinished copy of a parent response would
 // still read as a conflict with the finished one.
-export const localAgentFinancialParserVersion = 6;
+// Bumped to 7 when a line stopped ending at U+2028 and U+2029: under Node 24,
+// v6 lost the calls on such a line, and its amounts would stay too low for as
+// long as the transcript doesn't change.
+export const localAgentFinancialParserVersion = 7;
 
 /**
  * Qualitative parser contract version. Bumped to 2 with the checkpointed
@@ -2809,9 +2816,10 @@ export async function readClaudeCodeFinancialFileForRegistry(
   const unidentified: ClaudeFinancialCandidate[] = [];
   let order = 0;
   let transcriptStartedAt: string | undefined;
+  const stream = workspaceDailyFacts ? streamWorkspaceJsonlRecords : streamJsonlRecords;
   let streamed: StreamedJsonlResult;
   try {
-    streamed = await streamJsonlRecords(filePath, (entry) => {
+    streamed = await stream(filePath, (entry) => {
       // The file's first dated line, whatever its kind: a fork's file opens at
       // fork time, after every response it copied (see `transcriptStartedAt`).
       transcriptStartedAt ??= toIso(stringOf(entry.timestamp));
@@ -2839,7 +2847,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
       }
       const prior = responses.get(identity.localDedupeKey);
       if (!prior || outranks(candidate.rank, prior.rank)) responses.set(identity.localDedupeKey, candidate);
-    }, workspaceDailyFacts);
+    });
   } catch (error) {
     recordUnreadableFile("claude-code", scan, diagnostics, error);
     return [];
@@ -2977,7 +2985,7 @@ async function readCodexDailyFinancialFile(context: LocalAgentFormatFinancialFil
   let priorEventAt: string | undefined;
   let turnCwd: string | undefined;
   try {
-    const streamed = await streamJsonlRecords(path, entry => {
+    const streamed = await streamWorkspaceJsonlRecords(path, entry => {
       const payload = isRecord(entry.payload) ? entry.payload : undefined;
       const previousTotal = state.lastTotal ?? state.inheritedUsageBaseline;
       const beforeBoundary = state.hasInheritedHistory && !state.rootTaskStarted;
@@ -3029,7 +3037,7 @@ async function readCodexDailyFinancialFile(context: LocalAgentFormatFinancialFil
         ...(parsed.reportedTotalTokens !== undefined ? { reportedTotalTokens: parsed.reportedTotalTokens } : {}) });
       if (inWindow && !supported) report(!chronological ? "nonchronological" : !firstDayKnown ? "first_day_unknown"
         : !cachedShapeStable ? "cache_shape" : workspaceCounterFailureReason(total, previousTotal), chronological);
-    }, true);
+    });
     if (streamed.hadContent) scan.filesParsed++;
     if (streamed.malformedLines) recordParseDiagnostic("codex", scan, diagnostics, { code: "malformed_jsonl", count: streamed.malformedLines });
     return calls;
@@ -4412,10 +4420,29 @@ function parseWorkspaceJsonRecord(text: string): { value: unknown } | undefined 
   try { return { value: JSON.parse(normalized) }; } catch { return undefined; }
 }
 
+/** Usage is counted on lines that also end at a lone "\r", as in Node's readline. */
 async function streamJsonlRecords(
   file: string,
   onRecord: (entry: Record<string, unknown>) => void,
-  workspaceCompatibility = false
+): Promise<StreamedJsonlResult> {
+  let hadContent = false;
+  let malformedLines = 0;
+  await readLines(file, (line) => {
+    hadContent = true;
+    for (const part of line.split("\r")) {
+      if (!part.trim()) continue;
+      const entry = parseJson(part);
+      if (entry === undefined) malformedLines += 1;
+      else if (isRecord(entry)) onRecord(entry);
+    }
+  });
+  return { hadContent, malformedLines };
+}
+
+/** The same for Workspace facts, which also mends a record that line breaks inside a string cut up. */
+async function streamWorkspaceJsonlRecords(
+  file: string,
+  onRecord: (entry: Record<string, unknown>) => void
 ): Promise<StreamedJsonlResult> {
   const input = openTranscriptText(file);
   const lines = createInterface({ input, crlfDelay: Infinity });
@@ -4426,35 +4453,28 @@ async function streamJsonlRecords(
   try {
     for await (const line of lines) {
       hadContent = true;
-      if (workspaceCompatibility) {
-        if (!pending.length && !line.trim()) continue;
-        if (pending.length) {
-          pendingBytes += Buffer.byteLength(line, "utf8") + 1;
-          if (pending.length < 256 && pendingBytes <= 32 * 1024 * 1024) {
-            const combined = parseWorkspaceJsonRecord([...pending, line].join("\n"));
-            if (combined) { accept(combined.value); pending = []; pendingBytes = 0; continue; }
-          }
-          // A complete following record is a boundary. Never let a damaged
-          // preceding record swallow otherwise readable financial evidence.
-          const standalone = parseWorkspaceJsonRecord(line);
-          if (standalone) {
-            malformedLines += pending.length;
-            pending = []; pendingBytes = 0; accept(standalone.value); continue;
-          }
-          if (pending.length >= 256 || pendingBytes > 32 * 1024 * 1024) {
-            malformedLines += pending.length; pending = []; pendingBytes = 0;
-          }
+      if (!pending.length && !line.trim()) continue;
+      if (pending.length) {
+        pendingBytes += Buffer.byteLength(line, "utf8") + 1;
+        if (pending.length < 256 && pendingBytes <= 32 * 1024 * 1024) {
+          const combined = parseWorkspaceJsonRecord([...pending, line].join("\n"));
+          if (combined) { accept(combined.value); pending = []; pendingBytes = 0; continue; }
         }
-        const parsed = parseWorkspaceJsonRecord(line);
-        if (parsed) { accept(parsed.value); continue; }
-        pending.push(line);
-        if (pending.length === 1) pendingBytes = Buffer.byteLength(line, "utf8");
-        continue;
+        // A complete following record is a boundary. Never let a damaged
+        // preceding record swallow otherwise readable financial evidence.
+        const standalone = parseWorkspaceJsonRecord(line);
+        if (standalone) {
+          malformedLines += pending.length;
+          pending = []; pendingBytes = 0; accept(standalone.value); continue;
+        }
+        if (pending.length >= 256 || pendingBytes > 32 * 1024 * 1024) {
+          malformedLines += pending.length; pending = []; pendingBytes = 0;
+        }
       }
-      if (!line.trim()) continue;
-      let entry: unknown;
-      try { entry = JSON.parse(line); } catch { malformedLines += 1; continue; }
-      accept(entry);
+      const parsed = parseWorkspaceJsonRecord(line);
+      if (parsed) { accept(parsed.value); continue; }
+      pending.push(line);
+      if (pending.length === 1) pendingBytes = Buffer.byteLength(line, "utf8");
     }
     malformedLines += pending.length;
   } finally {
