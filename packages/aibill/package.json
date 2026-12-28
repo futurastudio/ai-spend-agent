@@ -2,7 +2,7 @@
   "name": "aibill",
   "version": "0.9.21",
   "funding": "https://asktilden.com",
-  "description": "Tilden\u2019s free AI spend CLI. Inspect local Claude Code and Codex usage, keep API-rate estimates separate from provider costs. Run: npx aibill",
+  "description": "aibill is the free command-line tool from Tilden, the AI spend tool. It isn't AiBill (aibill.online) or techdevfun/aibill. Inspect local Claude Code and Codex usage, keep API-rate estimates separate from provider costs. Run: npx aibill",
   "type": "module",
   "bin": {
     "aibill": "run.js"

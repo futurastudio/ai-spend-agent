@@ -1,5 +1,7 @@
 # aibill — Tilden’s free AI spend CLI
 
+aibill is the free command-line tool from Tilden, the AI spend tool. It isn't AiBill (aibill.online) or techdevfun/aibill.
+
 Inspect Claude Code and Codex activity locally, see its estimated value at
 published API rates, and identify what deserves a closer look. Optional provider
 reports add billing evidence; estimates and reported costs stay separate.

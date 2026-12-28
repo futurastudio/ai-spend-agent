@@ -1,5 +1,7 @@
 # aibill — Tilden’s free AI spend CLI
 
+aibill is the free command-line tool from Tilden, the AI spend tool. It isn't AiBill (aibill.online) or techdevfun/aibill.
+
 [![CI](https://github.com/futurastudio/ai-spend-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/futurastudio/ai-spend-agent/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/aibill)](https://www.npmjs.com/package/aibill) [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![node >=22](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
 
 **Understand your coding-agent usage before you mistake it for a bill.**
