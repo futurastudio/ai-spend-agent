@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtemp, mkdir, readFile, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   aggregateCalls,
@@ -1788,6 +1788,106 @@ describe("aggregateCalls", () => {
     expect(dedupeCumulativeSessionCalls([laterPlain, parent])).toEqual([parent]);
   });
 
+  describe("an unfinished copy of a response gives way to the finished one", () => {
+    // Claude Code opens a sub-agent's transcript with the parent response that
+    // started it, written while that response still streams: the same ids, input
+    // and cache counts, and the placeholder as its output count.
+    const finished = {
+      agent: "claude-code" as const,
+      callId: "same-message",
+      sessionId: "same-session",
+      model: "claude-opus-5-6",
+      project: "agent-finops",
+      timestamp: "2026-12-26T10:00:00.000Z",
+      usageScope: "turn" as const,
+      usage: {
+        inputTokens: 2,
+        outputTokens: 11_594,
+        cacheReadTokens: 222_009,
+        cacheWrite5mTokens: 0,
+        cacheWrite1hTokens: 24_736
+      }
+    };
+    const unfinished = (outputTokens: number, subagentId: string) => ({
+      ...finished,
+      subagentId,
+      responseUnfinished: true as const,
+      timestamp: "2026-12-26T10:00:21.000Z",
+      usage: { ...finished.usage, outputTokens }
+    });
+    type Call = Parameters<typeof dedupeCumulativeSessionCalls>[0][number];
+    const everyOrder = (calls: Call[]): Call[][] => calls.length < 2
+      ? [calls]
+      : calls.flatMap((call, index) =>
+          everyOrder([...calls.slice(0, index), ...calls.slice(index + 1)]).map((rest) => [call, ...rest]));
+    const outcomes = (calls: Call[]) => everyOrder(calls).map((order) => {
+      const conflicts: string[] = [];
+      const counted = dedupeCumulativeSessionCalls(order, (agent) => conflicts.push(agent));
+      return { counted, conflicts };
+    });
+    const conflict = [expect.objectContaining({ model: "conflicting-local-evidence", sessionId: "same-session" })];
+
+    it("counts the finished copy, whichever files were read first", () => {
+      // One response can start several sub-agents, each with its own early copy.
+      for (const { counted, conflicts } of outcomes([finished, unfinished(3, "agent-a"), unfinished(8, "agent-b")])) {
+        expect(counted).toEqual([finished]);
+        expect(conflicts).toEqual([]);
+      }
+    });
+
+    it("fails closed when two unfinished copies differ and no finished one is there", () => {
+      // An interrupted response, or one that ended after the days being read.
+      // The parent's own line can be unfinished too, and settles nothing then.
+      const { subagentId: _parent, ...inParent } = unfinished(8, "agent-b");
+      for (const other of [unfinished(8, "agent-b"), inParent]) {
+        for (const { counted, conflicts } of outcomes([unfinished(3, "agent-a"), other])) {
+          expect(counted).toEqual(conflict);
+          expect(conflicts).toEqual(["claude-code"]);
+        }
+      }
+      const once = unfinished(3, "agent-a");
+      for (const { counted, conflicts } of outcomes([once, { ...once, subagentId: "agent-b", timestamp: "2026-12-26T10:00:22.000Z" }])) {
+        expect(counted).toEqual([once]);
+        expect(conflicts).toEqual([]);
+      }
+    });
+
+    it("prefers the finished copy when both show the same count", () => {
+      const early = unfinished(finished.usage.outputTokens, "agent-a");
+      for (const { counted } of outcomes([finished, early])) expect(counted).toEqual([finished]);
+      const finishedInSubagent = { ...finished, subagentId: "agent-b" };
+      const { subagentId: _main, ...earlyInParent } = early;
+      for (const { counted } of outcomes([finishedInSubagent, earlyInParent])) expect(counted).toEqual([finishedInSubagent]);
+    });
+
+    it("still fails closed when anything but a growing output count differs", () => {
+      const early = unfinished(3, "agent-a");
+      const contradictions: Call[] = [
+        { ...early, usage: { ...early.usage, inputTokens: 3 } },
+        { ...early, usage: { ...early.usage, cacheReadTokens: 1 } },
+        { ...early, usage: { ...early.usage, cacheWrite1hTokens: 24_737 } },
+        { ...early, model: "claude-haiku-5-5" },
+        { ...early, project: "other-project" },
+        // An early state cannot hold more output than the finished response.
+        unfinished(11_595, "agent-a")
+      ];
+      for (const contradiction of contradictions) {
+        for (const { counted, conflicts } of outcomes([finished, contradiction])) {
+          expect(counted).toEqual(conflict);
+          expect(conflicts).toEqual(["claude-code"]);
+        }
+      }
+    });
+
+    it("does not let an unfinished copy hide two finished copies that disagree", () => {
+      const other = { ...finished, usage: { ...finished.usage, outputTokens: 11_600 } };
+      for (const { counted, conflicts } of outcomes([finished, other, unfinished(3, "agent-a")])) {
+        expect(counted).toEqual(conflict);
+        expect(conflicts).toEqual(["claude-code"]);
+      }
+    });
+  });
+
   describe("a response seen in more than one session file counts once", () => {
     // Forking or handing off a conversation copies the parent's earlier
     // responses into a new session file: a new session id on every line, the
@@ -2439,6 +2539,74 @@ describe("Claude native response identity across transcript files", () => {
       expect(result.diagnostics.filter((item) => item.code === "unsupported_token_shape")).toEqual([]);
       expect(result.records.filter((record) => record.agentId === "claude-code").map((record) => [record.projectId, record.quantity]).sort())
         .toEqual([["agent-finops", 3], ["other-project", 1]]);
+    });
+
+    it(`${name} path counts a finished response once when its sub-agent opened with an unfinished copy`, async () => {
+      const directories = await fixtureDirectories(`aibill-claude-${name}-unfinished-copy-`);
+      const response = (output: number, message: Record<string, unknown> = {}, usage: Record<string, unknown> = {}) => ({
+        id: "msg-1", model: "claude-opus-4-8", ...message,
+        usage: {
+          input_tokens: 100, output_tokens: output, cache_read_input_tokens: 1000, cache_creation_input_tokens: 500,
+          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 500 }, ...usage
+        }
+      });
+      // The parent's lines carry the final state; the sub-agent's first line is
+      // the same response, copied before it had a stop reason.
+      await writeFile(join(directories.claudeProjectsDir, "sess-1.jsonl"),
+        claudeLine({ message: response(200, { stop_reason: "tool_use" }) }), "utf8");
+      await mkdir(join(directories.claudeProjectsDir, "sess-1", "subagents"), { recursive: true });
+      const early = (output: number, agentId: string) => claudeLine({
+        timestamp: "2026-06-08T10:00:14.000Z", isSidechain: true, agentId, message: response(output, { stop_reason: null })
+      });
+      const own = claudeLine({
+        timestamp: "2026-06-08T10:00:30.000Z", isSidechain: true, agentId: "a1", requestId: "req-own",
+        message: { ...response(40, { stop_reason: "end_turn" }), id: "msg-own" }
+      });
+      await writeFile(join(directories.claudeProjectsDir, "sess-1", "subagents", "agent-a1.jsonl"), `${early(3, "a1")}\n${own}`, "utf8");
+      await writeFile(join(directories.claudeProjectsDir, "sess-1", "subagents", "agent-a2.jsonl"), early(8, "a2"), "utf8");
+
+      const result = await load(directories);
+      const calls = result.calls.filter((call) => call.agent === "claude-code");
+      expect(calls.map((call) => [call.timestamp, call.usage.outputTokens]).sort()).toEqual([
+        ["2026-06-08T10:00:00.000Z", 200], ["2026-06-08T10:00:30.000Z", 40]
+      ]);
+      expect(calls.every((call) => call.responseUnfinished === undefined)).toBe(true);
+      expect(result.diagnostics.filter((item) => item.code === "unsupported_token_shape")).toEqual([]);
+
+      // The daily upload reads the same files, and one conflict would hold back every fact.
+      const daily = await loadLocalAgentFinancialUsage({
+        ...directories, workspaceDailyFacts: true,
+        sinceIso: "2026-06-01T00:00:00.000Z", untilIso: "2026-06-09T00:00:00.000Z"
+      });
+      expect(daily.calls.map((call) => [call.sessionId, call.subagentId, call.usage.outputTokens])).toEqual(
+        expect.arrayContaining([["sess-1", undefined, 200], ["sess-1", "a1", 40]]));
+      expect(daily.calls).toHaveLength(2);
+      expect(daily.diagnostics.filter((item) => item.code !== "directory_missing")).toEqual([]);
+    });
+
+    it(`${name} path lets a copy give way only when it says it is unfinished and the other one finished`, async () => {
+      const line = (output: number, stop: Record<string, unknown>, fields: Record<string, unknown> = {}) => claudeLine({
+        ...fields, message: { id: "msg-1", model: "claude-opus-4-8", ...stop, usage: { input_tokens: 100, output_tokens: output } }
+      });
+      const subagent = { isSidechain: true, agentId: "a1" };
+      const pairs = [
+        // A line without the field, as older versions wrote it, says neither.
+        [line(30, {}), line(29, {}, subagent)],
+        [line(30, { stop_reason: "tool_use" }), line(29, {}, subagent)],
+        // The parent's own line had not finished either.
+        [line(30, { stop_reason: null }), line(29, { stop_reason: null }, subagent)]
+      ];
+      for (const [parent, copy] of pairs) {
+        const directories = await fixtureDirectories(`aibill-claude-${name}-not-settled-`);
+        await writeFile(join(directories.claudeProjectsDir, "sess-1.jsonl"), parent!, "utf8");
+        await mkdir(join(directories.claudeProjectsDir, "sess-1", "subagents"), { recursive: true });
+        await writeFile(join(directories.claudeProjectsDir, "sess-1", "subagents", "agent-a1.jsonl"), copy!, "utf8");
+        const result = await load(directories);
+        expect(result.calls.filter((call) => call.agent === "claude-code")).toEqual([
+          expect.objectContaining({ model: "conflicting-local-evidence", usageSupport: "unsupported_token_shape" })
+        ]);
+        expect(result.diagnostics.filter((item) => item.code === "unsupported_token_shape")).toHaveLength(1);
+      }
     });
 
     it(`${name} path fails conflicting copies of one native response closed`, async () => {
@@ -4080,5 +4248,33 @@ describe("parseClaudeCodeTranscript on a streamed Claude Code message", () => {
     // The window is the final line's: the earlier lines' blocks still count.
     const straddle = parseClaudeCodeTranscript(streamed, "", Date.parse("2026-06-16T12:00:03.000Z"));
     expect(straddle.map((call) => call.activity?.toolCallCount)).toEqual([5]);
+  });
+});
+
+describe("the backwards reader for Codex rollouts", () => {
+  const STEP = 16 * 1024 * 1024;
+  const line = (entry: object): string => `${JSON.stringify(entry)}\n`;
+  const at = (second: number): string => new Date(Date.UTC(2026, 11, 20, 10, 0, second)).toISOString();
+  const message = (length: number): string => (
+    line({ timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "y".repeat(length) } })
+  );
+  const total = { input_tokens: 1_000, cached_input_tokens: 0, output_tokens: 100, total_tokens: 1_100 };
+  const session = line({ timestamp: at(0), type: "session_meta", payload: { id: "s", timestamp: at(0), cwd: "/work/app" } }) +
+    line({ timestamp: at(1), type: "turn_context", payload: { cwd: "/work/app", model: "gpt-5.6" } }) +
+    line({ timestamp: at(2), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: total, last_token_usage: total } } });
+
+  it.each([
+    ["the first line is empty", `\n${session}`],
+    // The step then starts with the line break that ends the session's last line above.
+    ["a line break falls exactly on a step", session + message(STEP - 1 - message(0).length)]
+  ])("comes to an end when %s", async (_name, content) => {
+    if (content.length > STEP) expect(content[content.length - STEP]).toBe("\n");
+    const root = await mkdtemp(join(tmpdir(), "aibill-codex-backwards-"));
+    await writeFile(join(root, "rollout-2026-12-20T10-00-00-s.jsonl"), content, "utf8");
+    const { calls } = await loadLocalAgentFinancialUsage({
+      claudeProjectsDir: join(root, "none"), codexSessionsDir: root, geminiSessionsDir: join(root, "none")
+    });
+    await rm(root, { recursive: true });
+    expect(calls.map((call) => [call.usage.inputTokens, call.usage.outputTokens])).toEqual([[1_000, 100]]);
   });
 });

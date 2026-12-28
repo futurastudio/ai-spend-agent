@@ -109,7 +109,7 @@ describe("a model version no review named is never priced", () => {
   it("has versions to try", () => {
     expect(probes.length).toBeGreaterThan(100);
     // The three that were priced wrongly, and the next one of each family.
-    for (const probe of ["claude-fable-5-3", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-4-9", "claude-sonnet-4-7", "claude-haiku-4-6", "grok-4.8", "kimi-k3.2-pro", "gemini-4.1-argon"]) {
+    for (const probe of ["claude-fable-5-3", "claude-opus-5-7", "claude-sonnet-5-7", "claude-opus-4-9", "claude-sonnet-4-7", "claude-haiku-4-6", "grok-4.8", "kimi-k3.2-pro", "gemini-4.1-argon"]) {
       expect(probes).toContain(probe);
     }
   });

@@ -7,7 +7,7 @@
  * matched top-down; first match wins. Unknown models return undefined so
  * callers can label the record "missing" instead of inventing a number.
  */
-export const PRICING_TABLE_AS_OF = "2026-11-18";
+export const PRICING_TABLE_AS_OF = "2026-12-27";
 
 export type TokenUsage = {
   /** Billable, uncached input tokens. */
@@ -28,13 +28,13 @@ type PricingRates = {
   outputPerM: number;
   /**
    * Defaults: cache read 0.1x input; 5m cache write 1.25x; 1h write 2x.
-   * `null` on cache read: the provider publishes no cached rate for the model and
-   * does not say how cached tokens bill, so usage that reports any is unpriced. It
-   * never takes the default, which would be a rate nobody published.
+   * `null`: the provider publishes no such rate for the model, so usage that
+   * reports any of these tokens is unpriced. It never takes the default, which
+   * would be a rate nobody published.
    */
   cacheReadPerM?: number | null;
-  cacheWrite5mPerM?: number;
-  cacheWrite1hPerM?: number;
+  cacheWrite5mPerM?: number | null;
+  cacheWrite1hPerM?: number | null;
 };
 
 /** Some providers select one rate for the whole request from prompt size. */
@@ -85,6 +85,12 @@ const pricingRules: PricingRule[] = [
   // A dated snapshot is the same model: until the 2026-11-15 review "claude-opus-5-5-<date>" missed
   // this rule and took the Claude Opus 5 rates below.
   { match: /^claude-opus-5-5(?:-\d{8})?$/i, inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  // Reviewed 2026-12-27: platform.claude.com/docs/en/about-claude/pricing. Retained
+  // evidence: provider-contracts/model-pricing-2026-12-27.json. Opus 5.6 and Sonnet
+  // 5.6, released 2026-12-21, have the rates of 5.5. Until this review usage on
+  // both counted as missing.
+  { match: /^claude-opus-5-6(?:-\d{8})?$/i, inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 },
+  { match: /^claude-sonnet-5-6(?:-\d{8})?$/i, inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.1 },
   { match: /^claude-opus-5(?:-\d{8})?$/i, inputPerM: 5, outputPerM: 25 },
   // Reviewed 2026-10-08: https://platform.claude.com/docs/en/about-claude/pricing.
   // Retained evidence: provider-contracts/model-pricing-2026-10-08.json.
@@ -181,6 +187,22 @@ const pricingRules: PricingRule[] = [
     abovePromptTokens: {
       threshold: 272_000,
       inputPerM: 4, outputPerM: 15, cacheReadPerM: 0.2
+    }
+  },
+  // Reviewed 2026-12-27: developers.openai.com/api/docs/pricing.md and the model's
+  // page. Retained evidence: provider-contracts/model-pricing-2026-12-27.json.
+  // GPT-6.3 Astra, released 2026-12-11, has the rates of GPT-6.2 Astra in both
+  // tiers. Its page lists one model ID and no snapshot. The law and healthcare
+  // configurations have IDs of their own and stay unpriced. The write rate is
+  // OpenAI's for 30 minutes, its shortest; it publishes none for 1 hour. No Codex
+  // session gets there: the reader does not read their count of written tokens,
+  // so those price as plain input, as on every OpenAI model.
+  {
+    match: /^gpt-6\.3-astra$/i,
+    inputPerM: 8, outputPerM: 40, cacheReadPerM: 0.4, cacheWrite5mPerM: 10, cacheWrite1hPerM: null,
+    abovePromptTokens: {
+      threshold: 272_000,
+      inputPerM: 16, outputPerM: 60, cacheReadPerM: 0.8, cacheWrite5mPerM: 20, cacheWrite1hPerM: null
     }
   },
   // OpenAI (newer and more specific families must precede the GPT-5 fallback).
@@ -403,6 +425,16 @@ const pricingRules: PricingRule[] = [
     scheduledRates: [{ from: "2026-12-01", inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2 }]
   },
   { match: /^gemini-4-hydrogen$/i, inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.075 },
+  // Reviewed 2026-12-27: https://aistudio.google.com/docs/pricing.md. Retained
+  // evidence: provider-contracts/model-pricing-2026-12-27.json. Gemini Helium,
+  // released 2026-12-18 under an ID without a version number, has Hydrogen's paid
+  // rates: one input rate, no prompt-size tier, no dated change, implicit caching
+  // only. Google publishes no write rate for it. Written tokens bill as input for
+  // now, and that is how a Gemini CLI session, which has no count of them, prices.
+  {
+    match: /^gemini-helium$/i,
+    inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.075, cacheWrite5mPerM: null, cacheWrite1hPerM: null
+  },
   // Reviewed 2026-11-04: https://aistudio.google.com/docs/pricing.md (the Gemini
   // Developer API docs moved there from ai.google.dev). Retained evidence:
   // provider-contracts/model-pricing-2026-11-04.json. Gemini 2.5 Pro is
@@ -650,7 +682,11 @@ function rawTokenCostUsd(
   const promptTokens = tierPromptTokens ?? effectivePromptTokens(usage);
   const tier = dated.abovePromptTokens;
   const rates: PricingRates = tier && promptTokens > tier.threshold ? tier : dated;
-  if (rates.cacheReadPerM === null && (usage.cacheReadTokens ?? 0) > 0) {
+  if (
+    (rates.cacheReadPerM === null && (usage.cacheReadTokens ?? 0) > 0) ||
+    (rates.cacheWrite5mPerM === null && (usage.cacheWrite5mTokens ?? 0) > 0) ||
+    (rates.cacheWrite1hPerM === null && (usage.cacheWrite1hTokens ?? 0) > 0)
+  ) {
     return undefined;
   }
   const cacheRead = rates.cacheReadPerM ?? rates.inputPerM * 0.1;

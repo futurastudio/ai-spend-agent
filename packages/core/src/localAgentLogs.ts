@@ -13,18 +13,21 @@ import {
   type TokenUsage
 } from "./modelPricing.js";
 import type { UsageRecord } from "./schema.js";
-import { redactSecrets } from "./discovery.js";
+import { redactNameSecrets, redactSecrets } from "./discovery.js";
 import {
   claudeNativeResponseIdentity,
   claudeResponseLineRank,
   eachNewClaudeToolUse,
   finalClaudeResponseLines,
+  isUnfinishedResponse,
   outranks,
   preferredClaudeResponseCopy,
   tokenComponentOf,
   type ClaudeResponseLineRank
 } from "./claudeResponseLines.js";
+import type { ClaudeInvocationIndexAdapter } from "./claudeInvocationEvidence.js";
 import {
+  createClaudeInvocationCollector,
   createCodexInvocationCollector,
   isCodexInvocationCollectorSnapshot,
   type CodexInvocationCollectorSnapshot,
@@ -32,9 +35,17 @@ import {
   type ParsedInvocationWindowProof
 } from "./toolInvocations.js";
 import {
+  fileNameFrom,
+  parseJson,
+  qualitativeFileIdentity,
+  readLines,
+  transcriptPathHash
+} from "./transcriptFiles.js";
+import {
   localAgentFormatDescriptor,
   localAgentFormatDescriptors,
   localAgentFormatLabel,
+  localAgentFormatSupports,
   matchesLocalAgentCompressedFile,
   matchesLocalAgentDetectionFile,
   matchesLocalAgentFormatFile,
@@ -170,6 +181,19 @@ export type LocalAgentCall = {
    * `dedupeCumulativeSessionCalls`). Never a transcript's content.
    */
   transcriptStartedAt?: string;
+  /**
+   * Set when a transcript holds this response only in a state it calls
+   * unfinished: a `null` stop reason, no `iterations`, and the `message_start`
+   * placeholder as its output count. An interrupted response stays that way.
+   * And Claude Code opens a sub-agent's transcript with a copy of the parent
+   * response that started it, which it can write while that response is still
+   * streaming (seen from December 2026): input and cache counts are settled by
+   * then, the output count is not. Lets `dedupeCumulativeSessionCalls` count
+   * the finished copy instead of reading the two as contradicting evidence. A
+   * line without the stop reason field, as older versions wrote them, says
+   * neither and is not marked.
+   */
+  responseUnfinished?: true;
   /**
    * Distinct subagent-run identity when the host shares one `sessionId`
    * across transcript files. Claude Code stores each subagent transcript
@@ -491,7 +515,7 @@ export type LocalAgentStreamCheckpointRecord = {
   offset: number;
   /** Content proof over the up-to-64 KiB immediately before `offset`. */
   prefixProbe: { bytes: number; sha256: string };
-  /** Privacy-reduced Codex reducer state; raw paths and prompt text never appear. */
+  /** Privacy-reduced Codex reducer state: no raw paths, but the last prompts, sanitized. */
   reducerState: unknown;
   /** Invocation collector snapshot when evidence collection was requested. */
   collectorState?: unknown;
@@ -515,6 +539,14 @@ export type LocalAgentStreamCheckpointAdapter = {
     agent: LocalAgentFormatId,
     pathHash: string
   ) => Promise<void>;
+  /**
+   * Forgets the checkpoint of every session that isn't among these: it was
+   * deleted or moved. One saved in the last minutes stays for now.
+   */
+  keepOnlyStreamCheckpoints?: (
+    agent: LocalAgentFormatId,
+    pathHashes: ReadonlySet<string>
+  ) => Promise<void>;
 };
 
 // Bumped to 2 when session-cumulative Codex calls gained `maxRequestPromptTokens`
@@ -529,7 +561,13 @@ export type LocalAgentStreamCheckpointAdapter = {
 // cross-session rule uses to tell an original session from a fork that copied
 // it: cached v4 calls lack it, so a fork and its original could only be told
 // apart by read order.
-export const localAgentFinancialParserVersion = 5;
+// Bumped to 6 when Claude Code calls gained `responseUnfinished`: cached v5
+// calls lack it, so a sub-agent's unfinished copy of a parent response would
+// still read as a conflict with the finished one.
+// Bumped to 7 when a line stopped ending at U+2028 and U+2029: under Node 24,
+// v6 lost the calls on such a line, and its amounts would stay too low for as
+// long as the transcript doesn't change.
+export const localAgentFinancialParserVersion = 7;
 
 /**
  * Qualitative parser contract version. Bumped to 2 with the checkpointed
@@ -553,8 +591,11 @@ export const localAgentFinancialParserVersion = 5;
  * Bumped to 9 when Claude Code calls gained `transcriptStartedAt`, which the
  * cross-session rule uses to tell an original session from a fork that copied
  * it: v8 entries lack it.
+ * Bumped to 10 when Claude Code calls gained `responseUnfinished`, which
+ * tells an unfinished copy of a response from contradicting evidence: v9
+ * entries lack it.
  */
-export const localAgentQualitativeParserVersion = 9;
+export const localAgentQualitativeParserVersion = 10;
 
 /**
  * Conservative launch defaults for action-capable qualitative evidence.
@@ -585,6 +626,11 @@ export type LocalAgentFinancialLogOptions = Omit<
   workspaceDailyFacts?: boolean;
   /** Workspace-only exclusive event-time bound, normally the start of the current UTC day. */
   untilIso?: string;
+  /**
+   * Where to leave the tool use seen in every Claude Code transcript this run
+   * reads for usage anyway, so that `loadToolInvocations` need not read it too.
+   */
+  claudeInvocationIndex?: ClaudeInvocationIndexAdapter;
 };
 
 export type LocalAgentLogDiagnosticCode =
@@ -778,13 +824,16 @@ export function dedupeCumulativeSessionCalls(
   const retained: LocalAgentCall[] = [];
   const cumulative = new Map<string, LocalAgentCall>();
   const stableTurns = new Map<string, LocalAgentCall>();
-  for (const call of calls) {
+  // Unfinished copies come last, so each is weighed against the finished
+  // response, whichever file was read first.
+  const ordered = [...calls.filter((call) => !call.responseUnfinished), ...calls.filter((call) => call.responseUnfinished)];
+  for (const call of ordered) {
     if (call.usageScope === "turn" && call.sessionId && call.callId) {
       const key = `${call.agent}:${call.sessionId}:${call.callId}`;
       const prior = stableTurns.get(key);
       if (!prior) {
         stableTurns.set(key, call);
-      } else if (isStableTurnConflict(prior)) {
+      } else if (isStableTurnConflict(prior) || isEarlierStateOf(call, prior)) {
         continue;
       } else if (isCompleteStableTurn(prior) && isCompleteStableTurn(call) &&
           stableTurnEvidenceFingerprint(call) !== stableTurnEvidenceFingerprint(prior)) {
@@ -969,6 +1018,21 @@ function derivedWorkingDirectoryRef(workingDirectory: string): string {
 function isStableTurnConflict(call: LocalAgentCall): boolean {
   return call.model === "conflicting-local-evidence" &&
     call.usageSupport === "unsupported_token_shape";
+}
+
+/**
+ * Whether `copy` is the finished `response` as it stood before it ended: marked
+ * `responseUnfinished`, and different in nothing but an output count that had
+ * not grown to its final size. Such a copy adds nothing to count. Any other
+ * difference stays a contradiction, and so do two unfinished copies that differ
+ * with no finished one beside them.
+ */
+function isEarlierStateOf(copy: LocalAgentCall, response: LocalAgentCall): boolean {
+  return copy.responseUnfinished === true && !response.responseUnfinished &&
+    isCompleteStableTurn(copy) && isCompleteStableTurn(response) &&
+    copy.usage.outputTokens <= response.usage.outputTokens &&
+    stableTurnEvidenceFingerprint({ ...copy, usage: { ...copy.usage, outputTokens: response.usage.outputTokens } }) ===
+      stableTurnEvidenceFingerprint(response);
 }
 
 function preferredStableTurnCopy(prior: LocalAgentCall, candidate: LocalAgentCall): LocalAgentCall {
@@ -1508,6 +1572,7 @@ export function parseClaudeCodeTranscript(
       workingDirectory,
       sessionId,
       ...(transcriptStartedAt ? { transcriptStartedAt } : {}),
+      ...(isUnfinishedResponse(message, usage) ? { responseUnfinished: true as const } : {}),
       ...(entryAgentId ? { subagentId: entryAgentId } : {}),
       ...(stringOf(entry.version) ? { sourceVersion: stringOf(entry.version) } : {}),
       ...(parsedUsage.latestTurnUsage
@@ -2225,6 +2290,15 @@ export async function loadLocalAgentUsageWithFormats(
     sourceScans.push(scan);
     const root = localAgentFormatRoot(descriptor, options, home);
     const discoveredFiles = await listFormatCandidateFiles(root, descriptor, scan, diagnostics);
+    // A checkpoint holds the last prompts of a session that isn't read to its
+    // end yet, so it goes when the session does. A folder that is missing or
+    // can't be read, as on a drive that isn't connected, says nothing about
+    // its sessions.
+    if (descriptor.id === "codex" && scan.directoryStatus === "readable") {
+      await options.streamCheckpoints?.keepOnlyStreamCheckpoints?.(
+        descriptor.id, new Set(discoveredFiles.map(transcriptPathHash))
+      ).catch(() => undefined);
+    }
     const files: BoundedQualitativeFile[] = qualitativePolicy
       ? await selectBoundedQualitativeFiles(
           discoveredFiles,
@@ -2455,7 +2529,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
   validateLocalAgentFormatDescriptors(registry.map((entry) => entry.descriptor));
   // Cumulative financial caches cannot supply event-day deltas. Keep their semantics unchanged.
   if (options.workspaceDailyFacts) {
-    options = { ...options, financialIndex: undefined };
+    options = { ...options, financialIndex: undefined, claudeInvocationIndex: undefined };
     registry = registry.filter(runtime => runtime.descriptor.id === "claude-code" || runtime.descriptor.id === "codex");
   }
   const home = homedir();
@@ -2468,9 +2542,14 @@ export async function loadLocalAgentFinancialUsageWithFormats(
     const diagnostics: LocalAgentLogDiagnostic[] = [];
     const scan = financialSourceScan(descriptor);
     const calls: LocalAgentCall[] = [];
+    const reused: ReusedTranscript[] = [];
     const root = localAgentFormatRoot(descriptor, options, home);
     const candidateFiles = (await listFormatCandidateFiles(root, descriptor, scan, diagnostics))
       .filter((file) => matchesLocalAgentFormatFile(descriptor, file) || matchesLocalAgentCompressedFile(descriptor, file));
+    if (descriptor.id === "claude-code") {
+      await options.claudeInvocationIndex?.keepOnly(new Set(candidateFiles.map(transcriptPathHash)))
+        .catch(() => undefined);
+    }
 
     // Per-file financial cache (req 5's financial half). The newest file per
     // source always parses fresh: the active session's evidence — including
@@ -2507,9 +2586,9 @@ export async function loadLocalAgentFinancialUsageWithFormats(
       // Any newest file may reuse its cache when its identity is
       // byte-unchanged — cached evidence is then exact. Codex additionally
       // recovers its root working directory from the bounded session_meta
-      // first line; Claude reuse serves refs only and context inference
-      // falls back to the requested project path. An actively growing
-      // session changes identity and always parses fresh.
+      // first line; Claude reuse serves refs only, but for the newest call
+      // of all (`attachNewestCwd`). An actively growing session changes
+      // identity and always parses fresh.
       if (options.financialIndex && financialKey) {
         try {
           const cached = await options.financialIndex.read(financialKey);
@@ -2532,6 +2611,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
               recordParseDiagnostic(descriptor.id, scan, diagnostics, diagnostic);
             }
             calls.push(...cachedCalls);
+            reused.push({ filePath: file, calls: cachedCalls });
             continue;
           }
         } catch {
@@ -2541,7 +2621,10 @@ export async function loadLocalAgentFinancialUsageWithFormats(
       const diagnosticsBefore = diagnostics.length;
       const unreadableBefore = scan.unreadableFiles;
       const filesParsedBefore = scan.filesParsed;
-      const context = { filePath: file, sinceMs, untilMs, scan, diagnostics };
+      const invocations = descriptor.id === "claude-code" && options.claudeInvocationIndex
+        ? createClaudeInvocationCollector()
+        : undefined;
+      const context = { filePath: file, sinceMs, untilMs, scan, diagnostics, onLine: invocations?.consume };
       const parsedCalls = options.workspaceDailyFacts && descriptor.id === "codex"
         ? await readCodexDailyFinancialFile(context)
         : options.workspaceDailyFacts && descriptor.id === "claude-code"
@@ -2569,10 +2652,14 @@ export async function loadLocalAgentFinancialUsageWithFormats(
           calls: parsedCalls,
           diagnostics: parseDiagnostics
         }).catch(() => undefined);
+        if (invocations) {
+          await options.claudeInvocationIndex?.write(financialKey, invocations.finish())
+            .catch(() => undefined);
+        }
       }
     }
     reportCompressedUnsupported(scan, diagnostics);
-    return { calls, scan, diagnostics };
+    return { calls, scan, diagnostics, reused };
   }));
 
   // Sources scan concurrently, but flatten in registry order to preserve the
@@ -2592,6 +2679,7 @@ export async function loadLocalAgentFinancialUsageWithFormats(
     }
   });
   const filtered = normalizedCalls.filter(inWorkspaceWindow);
+  await attachNewestCwd(filtered, scanned.flatMap((entry) => entry.reused));
 
   return {
     records: aggregateCallsForFormats(filtered, registry.map((entry) => entry.descriptor)),
@@ -2631,6 +2719,65 @@ async function attachProbedRootCwd(
     if (call.workingDirectoryRef === ref && !call.workingDirectory) {
       call.workingDirectory = cwd;
     }
+  }
+}
+
+/** A transcript whose calls came from the financial cache. */
+type ReusedTranscript = { filePath: string; calls: readonly LocalAgentCall[] };
+
+/**
+ * `latestObservedWorkingDirectory` is after the directory of the newest call.
+ * The cache holds only its hash, so an older call's directory would win, or
+ * none. This looks it up in the transcript that call came from, and takes it
+ * only if the hash matches.
+ */
+async function attachNewestCwd(
+  calls: readonly LocalAgentCall[],
+  reused: readonly ReusedTranscript[]
+): Promise<void> {
+  let newest: LocalAgentCall | undefined;
+  for (const call of calls) {
+    if (newest && call.timestamp <= newest.timestamp) continue;
+    if (localAgentFormatSupports(call.agent, "glance")) newest = call;
+  }
+  if (!newest?.workingDirectoryRef || newest.workingDirectory) return;
+  const { agent, timestamp, workingDirectoryRef } = newest;
+  for (const transcript of reused) {
+    if (!transcript.calls.some((call) => (
+      call.agent === agent && call.timestamp === timestamp &&
+        call.workingDirectoryRef === workingDirectoryRef
+    ))) continue;
+    const cwds = agent === "codex"
+      ? [(await probeCodexRolloutHeader(transcript.filePath))?.cwd]
+      : await lastClaudeCwds(transcript.filePath).catch(() => []);
+    const cwd = cwds.find((candidate) => (
+      candidate && derivedWorkingDirectoryRef(candidate) === workingDirectoryRef
+    ));
+    if (cwd) {
+      newest.workingDirectory = cwd;
+      return;
+    }
+  }
+}
+
+const claudeTailProbeBytes = 256 * 1024;
+
+/**
+ * The directories named at the end of a Claude Code transcript. Every line
+ * names one, but a session can move on, so the first line won't do.
+ */
+async function lastClaudeCwds(filePath: string): Promise<(string | undefined)[]> {
+  const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = await handle.stat();
+    const probe = Buffer.alloc(Math.min(size, claudeTailProbeBytes));
+    await handle.read(probe, 0, probe.length, size - probe.length);
+    return probe.toString("utf8").split("\n").map((line) => {
+      const entry = parseJson(line);
+      return isRecord(entry) ? absoluteWorkingDirectory(stringOf(entry.cwd)) : undefined;
+    });
+  } finally {
+    await handle.close();
   }
 }
 
@@ -2756,7 +2903,7 @@ function codexHeaderAttribution(
 export async function readClaudeCodeFinancialFileForRegistry(
   context: LocalAgentFormatFinancialFileContext & { untilMs?: number }, workspaceDailyFacts = false
 ): Promise<LocalAgentCall[]> {
-  const { filePath, sinceMs, untilMs, scan, diagnostics } = context;
+  const { filePath, sinceMs, untilMs, scan, diagnostics, onLine } = context;
   if (!await shouldStreamFile(filePath, sinceMs, "claude-code", scan, diagnostics)) {
     return [];
   }
@@ -2769,9 +2916,10 @@ export async function readClaudeCodeFinancialFileForRegistry(
   const unidentified: ClaudeFinancialCandidate[] = [];
   let order = 0;
   let transcriptStartedAt: string | undefined;
+  const stream = workspaceDailyFacts ? streamWorkspaceJsonlRecords : streamJsonlRecords;
   let streamed: StreamedJsonlResult;
   try {
-    streamed = await streamJsonlRecords(filePath, (entry) => {
+    streamed = await stream(filePath, (entry) => {
       // The file's first dated line, whatever its kind: a fork's file opens at
       // fork time, after every response it copied (see `transcriptStartedAt`).
       transcriptStartedAt ??= toIso(stringOf(entry.timestamp));
@@ -2789,6 +2937,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
         entry: slimClaudeFinancialEntry(entry),
         timestamp,
         rank: claudeResponseLineRank(entry.message, entry.message.usage),
+        unfinished: isUnfinishedResponse(entry.message, entry.message.usage),
         order: order++
       };
       const identity = claudeNativeResponseIdentity(entry.message, entry);
@@ -2798,7 +2947,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
       }
       const prior = responses.get(identity.localDedupeKey);
       if (!prior || outranks(candidate.rank, prior.rank)) responses.set(identity.localDedupeKey, candidate);
-    }, workspaceDailyFacts);
+    }, onLine);
   } catch (error) {
     recordUnreadableFile("claude-code", scan, diagnostics, error);
     return [];
@@ -2819,6 +2968,7 @@ export async function readClaudeCodeFinancialFileForRegistry(
     );
     if (call) {
       if (transcriptStartedAt) call.transcriptStartedAt = transcriptStartedAt;
+      if (candidate.unfinished) call.responseUnfinished = true;
       if (workspaceDailyFacts) {
         const nativeAgent = stringOf(candidate.entry.agentId);
         const pathAgent = filePath.split(sep).includes("subagents")
@@ -2935,7 +3085,7 @@ async function readCodexDailyFinancialFile(context: LocalAgentFormatFinancialFil
   let priorEventAt: string | undefined;
   let turnCwd: string | undefined;
   try {
-    const streamed = await streamJsonlRecords(path, entry => {
+    const streamed = await streamWorkspaceJsonlRecords(path, entry => {
       const payload = isRecord(entry.payload) ? entry.payload : undefined;
       const previousTotal = state.lastTotal ?? state.inheritedUsageBaseline;
       const beforeBoundary = state.hasInheritedHistory && !state.rootTaskStarted;
@@ -2987,7 +3137,7 @@ async function readCodexDailyFinancialFile(context: LocalAgentFormatFinancialFil
         ...(parsed.reportedTotalTokens !== undefined ? { reportedTotalTokens: parsed.reportedTotalTokens } : {}) });
       if (inWindow && !supported) report(!chronological ? "nonchronological" : !firstDayKnown ? "first_day_unknown"
         : !cachedShapeStable ? "cache_shape" : workspaceCounterFailureReason(total, previousTotal), chronological);
-    }, true);
+    });
     if (streamed.hadContent) scan.filesParsed++;
     if (streamed.malformedLines) recordParseDiagnostic("codex", scan, diagnostics, { code: "malformed_jsonl", count: streamed.malformedLines });
     return calls;
@@ -4133,24 +4283,6 @@ function qualitativeIndexKey(
   };
 }
 
-function qualitativeFileIdentity(metadata: {
-  dev: number;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
-  birthtimeMs: number;
-}): string {
-  return [
-    metadata.dev,
-    metadata.ino,
-    metadata.size,
-    metadata.mtimeMs,
-    metadata.ctimeMs,
-    metadata.birthtimeMs
-  ].join(":");
-}
-
 async function qualitativeIndexKeyStillCurrent(
   filePath: string,
   key: LocalAgentQualitativeIndexKey
@@ -4370,10 +4502,37 @@ function parseWorkspaceJsonRecord(text: string): { value: unknown } | undefined 
   try { return { value: JSON.parse(normalized) }; } catch { return undefined; }
 }
 
+/**
+ * `onRecord` gets the records usage is counted on. Their lines also end at a
+ * lone "\r", as in Node's readline. `onLine` gets the plain "\n" lines, which
+ * is what tool use is counted on.
+ */
 async function streamJsonlRecords(
   file: string,
   onRecord: (entry: Record<string, unknown>) => void,
-  workspaceCompatibility = false
+  onLine?: (line: string, entry: unknown) => void
+): Promise<StreamedJsonlResult> {
+  let hadContent = false;
+  let malformedLines = 0;
+  await readLines(file, (line) => {
+    hadContent = true;
+    const parts = line.split("\r");
+    let entry: unknown;
+    for (const part of parts) {
+      if (!part.trim()) continue;
+      entry = parseJson(part);
+      if (entry === undefined) malformedLines += 1;
+      else if (isRecord(entry)) onRecord(entry);
+    }
+    onLine?.(line, parts.length === 1 ? entry : parseJson(line));
+  });
+  return { hadContent, malformedLines };
+}
+
+/** The same for Workspace facts, which also mends a record that line breaks inside a string cut up. */
+async function streamWorkspaceJsonlRecords(
+  file: string,
+  onRecord: (entry: Record<string, unknown>) => void
 ): Promise<StreamedJsonlResult> {
   const input = openTranscriptText(file);
   const lines = createInterface({ input, crlfDelay: Infinity });
@@ -4384,35 +4543,28 @@ async function streamJsonlRecords(
   try {
     for await (const line of lines) {
       hadContent = true;
-      if (workspaceCompatibility) {
-        if (!pending.length && !line.trim()) continue;
-        if (pending.length) {
-          pendingBytes += Buffer.byteLength(line, "utf8") + 1;
-          if (pending.length < 256 && pendingBytes <= 32 * 1024 * 1024) {
-            const combined = parseWorkspaceJsonRecord([...pending, line].join("\n"));
-            if (combined) { accept(combined.value); pending = []; pendingBytes = 0; continue; }
-          }
-          // A complete following record is a boundary. Never let a damaged
-          // preceding record swallow otherwise readable financial evidence.
-          const standalone = parseWorkspaceJsonRecord(line);
-          if (standalone) {
-            malformedLines += pending.length;
-            pending = []; pendingBytes = 0; accept(standalone.value); continue;
-          }
-          if (pending.length >= 256 || pendingBytes > 32 * 1024 * 1024) {
-            malformedLines += pending.length; pending = []; pendingBytes = 0;
-          }
+      if (!pending.length && !line.trim()) continue;
+      if (pending.length) {
+        pendingBytes += Buffer.byteLength(line, "utf8") + 1;
+        if (pending.length < 256 && pendingBytes <= 32 * 1024 * 1024) {
+          const combined = parseWorkspaceJsonRecord([...pending, line].join("\n"));
+          if (combined) { accept(combined.value); pending = []; pendingBytes = 0; continue; }
         }
-        const parsed = parseWorkspaceJsonRecord(line);
-        if (parsed) { accept(parsed.value); continue; }
-        pending.push(line);
-        if (pending.length === 1) pendingBytes = Buffer.byteLength(line, "utf8");
-        continue;
+        // A complete following record is a boundary. Never let a damaged
+        // preceding record swallow otherwise readable financial evidence.
+        const standalone = parseWorkspaceJsonRecord(line);
+        if (standalone) {
+          malformedLines += pending.length;
+          pending = []; pendingBytes = 0; accept(standalone.value); continue;
+        }
+        if (pending.length >= 256 || pendingBytes > 32 * 1024 * 1024) {
+          malformedLines += pending.length; pending = []; pendingBytes = 0;
+        }
       }
-      if (!line.trim()) continue;
-      let entry: unknown;
-      try { entry = JSON.parse(line); } catch { malformedLines += 1; continue; }
-      accept(entry);
+      const parsed = parseWorkspaceJsonRecord(line);
+      if (parsed) { accept(parsed.value); continue; }
+      pending.push(line);
+      if (pending.length === 1) pendingBytes = Buffer.byteLength(line, "utf8");
     }
     malformedLines += pending.length;
   } finally {
@@ -4504,7 +4656,8 @@ async function readCodexFinancialFile(file: string): Promise<CodexFinancialFileR
         }
         suffixPartsReverse = [];
         lineEnd = newline;
-        newline = current.lastIndexOf(0x0a, lineEnd - 1);
+        // Below 0 it would search from the end again, and never stop.
+        newline = lineEnd > 0 ? current.lastIndexOf(0x0a, lineEnd - 1) : -1;
       }
       if (!stoppedEarly) {
         const prefix = current.subarray(0, lineEnd);
@@ -4926,6 +5079,7 @@ type ClaudeFinancialCandidate = {
   entry: Record<string, unknown>;
   timestamp: string | undefined;
   rank: ClaudeResponseLineRank;
+  unfinished: boolean;
   order: number;
 };
 
@@ -5117,7 +5271,9 @@ export function aggregateCallsForFormats(
   for (const call of dedupeCumulativeSessionCalls(calls)) {
     const day = call.timestamp.slice(0, 10);
     const key = [day, call.agent, call.model, call.project ?? "unattributed"].join("|");
-    groups.set(key, [...(groups.get(key) ?? []), call]);
+    const group = groups.get(key);
+    if (group) group.push(call);
+    else groups.set(key, [call]);
   }
 
   const records: UsageRecord[] = [];
@@ -5873,7 +6029,7 @@ function collectPatchFiles(value: string | undefined, counts: Map<string, number
 
 function addFile(value: string | undefined, counts: Map<string, number>): void {
   if (!value) return;
-  const file = basename(value.trim());
+  const file = redactNameSecrets(fileNameFrom(value.trim()));
   if (!file || file === "." || file === sep) return;
   counts.set(file, (counts.get(file) ?? 0) + 1);
 }

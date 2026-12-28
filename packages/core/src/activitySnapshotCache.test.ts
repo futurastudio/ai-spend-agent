@@ -285,6 +285,17 @@ describe("activity snapshot cache", () => {
     expect(stdout).toBe("");
   });
 
+  it("keeps a snapshot below a .git in which Git finds no repository", async () => {
+    const syntheticHome = await mkdtemp(join(tmpdir(), "aibill-cache-damaged-git-"));
+    await mkdir(join(syntheticHome, ".git"));
+    await writeFile(join(syntheticHome, ".git", "HEAD"), "ref: refs/heads/main\n");
+
+    await writeActivitySnapshot(snapshot(), { homeDirectory: syntheticHome });
+    await expect(readActivitySnapshot({ homeDirectory: syntheticHome })).resolves.toMatchObject({
+      status: "ok"
+    });
+  });
+
   it("does not impose the default Git marker on an explicit cache override", async () => {
     const syntheticHome = await mkdtemp(join(tmpdir(), "aibill-cache-git-custom-home-"));
     await execFile("git", ["-C", syntheticHome, "init", "--quiet"]);

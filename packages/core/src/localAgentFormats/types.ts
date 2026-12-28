@@ -105,6 +105,8 @@ export type LocalAgentFormatFinancialFileContext = {
   sinceMs?: number;
   scan: LocalAgentSourceScan;
   diagnostics: LocalAgentLogDiagnostic[];
+  /** Claude Code only: gets every line of the transcript, and what it parses to, for a second reader. */
+  onLine?: (line: string, entry: unknown) => void;
 };
 
 export type LocalAgentFormatRuntime = {

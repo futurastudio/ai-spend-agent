@@ -2193,7 +2193,8 @@ function markMalformedCostRows(fetchResult: FetchPagesResult, provider: "openai"
           if (typeof parseDollarUsd(amount.value) !== "number") {
             report(`${resultPath}.amount.value`, "billed-cost row had an invalid dollar amount and was excluded");
           }
-          if (resultValue.quantity !== undefined && typeof nonNegativeNumberValue(resultValue.quantity) !== "number") {
+          // OpenAI documents a null quantity: the row's charge has none.
+          if (resultValue.quantity !== undefined && resultValue.quantity !== null && typeof nonNegativeNumberValue(resultValue.quantity) !== "number") {
             report(`${resultPath}.quantity`, "billed-cost row had a negative or invalid quantity; the quantity was excluded");
           }
           continue;
@@ -2483,15 +2484,21 @@ function knownProviderFields(provider: string, label: string): Set<string> {
   // fall-through to `common` alone flags every legitimate field of every page
   // as drift, burying real drift signals in thousands of false positives.
   const common = ["data", "data[]", "has_more", "hasMore", "next_page", "nextPage", "object", "links", "links.next"];
-  // OpenAI documents `api_source` ("agents_api" | "unlabeled" | null) on every
-  // Costs and Usage result and `completion_window` ("2h" | "8h" | "unlabeled" | null)
-  // on Usage completions results; both are null unless grouped by them. Neither
+  // OpenAI documents `api_source` ("agents_api" | "unlabeled" | null) and
+  // `completion_window` ("2h" | "8h" | "unlabeled" | null) on Costs and Usage results,
+  // and `model_family` on Costs results; each is null unless grouped by it. No
   // request here groups by them and no record id includes them, so a split collides
   // on the record id and dedupe still marks coverage partial. Costs `quantity_unit`
   // (an open string such as "tokens", or null) labels `quantity`, which is stored
   // but never summed, shown or priced, so the unit is accepted without being read.
   if (provider === "openai" && label.includes("costs")) {
-    return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].amount", "data[].results[].amount.value", "data[].results[].amount.currency", "data[].results[].line_item", "data[].results[].organization_id", "data[].results[].organization_name", "data[].results[].project_id", "data[].results[].project_name", "data[].results[].user_id", "data[].results[].user_email", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].quantity", "data[].results[].quantity_unit"]);
+    return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].amount", "data[].results[].amount.value", "data[].results[].amount.currency", "data[].results[].line_item", "data[].results[].organization_id", "data[].results[].organization_name", "data[].results[].project_id", "data[].results[].project_name", "data[].results[].user_id", "data[].results[].user_email", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].quantity", "data[].results[].quantity_unit",
+      // Documented since December 2026 (reviewed 2026-12-27). Grouping by line item can fill
+      // `model` and `token_type`, which describe the same charge. `list_amount` is the cost
+      // before discounts, for days from 2026-12-17: known here so that it is not reported as
+      // drift, and never read as money, because `amount` is what was charged.
+      "data[].results[].completion_window", "data[].results[].model", "data[].results[].model_family", "data[].results[].token_type",
+      "data[].results[].list_amount", "data[].results[].list_amount.value", "data[].results[].list_amount.currency"]);
   }
   if (provider === "openai" && label.includes("usage")) {
     return new Set([...common, "data[].object", "data[].start_time", "data[].start_time_iso", "data[].end_time", "data[].end_time_iso", "data[].results", "data[].results[]", "data[].results[].object", "data[].results[].input_tokens", "data[].results[].input_uncached_tokens", "data[].results[].input_cache_write_tokens", "data[].results[].input_cache_write_30m_tokens", "data[].results[].input_cache_write_12h_tokens", "data[].results[].input_cached_tokens", "data[].results[].input_text_tokens", "data[].results[].input_image_tokens", "data[].results[].input_audio_tokens", "data[].results[].input_cached_text_tokens", "data[].results[].input_cached_image_tokens", "data[].results[].input_cached_audio_tokens", "data[].results[].output_tokens", "data[].results[].output_text_tokens", "data[].results[].output_image_tokens", "data[].results[].output_audio_tokens", "data[].results[].num_model_requests", "data[].results[].project_id", "data[].results[].user_id", "data[].results[].api_key_id", "data[].results[].api_source", "data[].results[].model", "data[].results[].batch", "data[].results[].completion_window", "data[].results[].service_tier"]);
@@ -2525,7 +2532,10 @@ function knownProviderFields(provider: string, label: string): Set<string> {
       // behind the current API schema"). billingTier and the percent fields
       // are tiered-team-only and may be undefined elsewhere.
       "teamMemberSpend[].includedSpendCents", "teamMemberSpend[].profilePictureUrl", "teamMemberSpend[].billingTier", "teamMemberSpend[].autoPercentUsed", "teamMemberSpend[].apiPercentUsed", "teamMemberSpend[].totalPercentUsed",
-      "subscriptionCycleStart", "totalMembers", "totalPages"
+      "subscriptionCycleStart", "totalMembers", "totalPages",
+      // Documented with the endpoint's optional dates (reviewed 2026-12-27). The request
+      // sends no dates, so the response still covers the current billing cycle.
+      "teamMemberSpend[].includedPercentUsed", "period", "period.startDate", "period.endDate", "limitedUsersCount", "maxUserSpendCents"
     ]);
   }
   return new Set([...common]);

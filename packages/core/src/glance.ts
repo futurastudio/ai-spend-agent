@@ -255,10 +255,12 @@ export function buildUsageGlance(
   const supportedFormats = localAgentFormatDescriptors.filter((descriptor) => (
     descriptor.capabilities.glance
   ));
-  const safeCalls = dedupeCumulativeSessionCalls(sanitizeStringMetadata(calls))
+  // The same few names stand in every call: each distinct text is checked once.
+  const checked = new Map<string, string>();
+  const safeCalls = dedupeCumulativeSessionCalls(sanitizeStringMetadata(calls, checked))
     .filter((call) => localAgentFormatSupports(call.agent, "glance"));
   const suppliedContextHealth = options.contextHealth
-    ? sanitizeStringMetadata(options.contextHealth)
+    ? sanitizeStringMetadata(options.contextHealth, checked)
     : undefined;
   const contextGeneratedAt = suppliedContextHealth
     ? new Date(suppliedContextHealth.generatedAt)
@@ -276,11 +278,11 @@ export function buildUsageGlance(
   const currentSession = latest
     ? toGlanceSession(latest, now, activeWithinMinutes)
     : null;
-  const safeDetectedPlans = sanitizeStringMetadata(options.detectedPlans ?? []);
+  const safeDetectedPlans = sanitizeStringMetadata(options.detectedPlans ?? [], checked);
   const plan = currentSession
     ? toGlancePlan(currentSession.agent, safeDetectedPlans)
     : null;
-  const limitCalls = sanitizeStringMetadata(options.limitCalls ?? safeCalls)
+  const limitCalls = sanitizeStringMetadata(options.limitCalls ?? safeCalls, checked)
     .filter((call) => localAgentFormatSupports(call.agent, "rateLimits"));
   const limits = latestLimits(limitCalls, now).map(({ agent, window, observedAt }) =>
     toGlanceLimit(agent, window, observedAt, now)
@@ -600,7 +602,9 @@ function groupSessions(calls: LocalAgentCall[]): SessionGroup[] {
   calls.forEach((call, index) => {
     const fallback = `${call.project ?? "unattributed"}:${call.model}:${call.timestamp}:${index}`;
     const key = `${call.agent}:${call.sessionId ?? fallback}`;
-    groups.set(key, [...(groups.get(key) ?? []), call]);
+    const group = groups.get(key);
+    if (group) group.push(call);
+    else groups.set(key, [call]);
   });
 
   return [...groups.entries()].map(([key, grouped]) => {
@@ -1135,18 +1139,23 @@ function looksLikePromptDirective(value: string): boolean {
   ].some((pattern) => pattern.test(value));
 }
 
-function sanitizeStringMetadata<T>(value: T): T {
+function sanitizeStringMetadata<T>(value: T, checked = new Map<string, string>()): T {
   if (typeof value === "string") {
-    const safe = sanitizeLocalActivityText(value);
-    return (looksLikePromptDirective(safe) ? "[unsafe metadata omitted]" : safe) as T;
+    let safe = checked.get(value);
+    if (safe === undefined) {
+      const text = sanitizeLocalActivityText(value);
+      safe = looksLikePromptDirective(text) ? "[unsafe metadata omitted]" : text;
+      checked.set(value, safe);
+    }
+    return safe as T;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeStringMetadata(item)) as T;
+    return value.map((item) => sanitizeStringMetadata(item, checked)) as T;
   }
   if (value && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
-        .map(([key, item]) => [key, sanitizeStringMetadata(item)])
+        .map(([key, item]) => [key, sanitizeStringMetadata(item, checked)])
     ) as T;
   }
   return value;

@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "./index.js";
+import { workspaceClock } from "./lib/clock.js";
 import * as workspace from "./workspaceConnect.js";
 import { WORKSPACE_ORIGIN, workspaceCanonicalJson, workspaceScheduleBinding, type WorkspaceState } from "./workspaceConnect.js";
 import { authorizedWorkspaceSchedule, dailyCron, dailyLaunchAgent, readWorkspaceSchedule, stageWorkspaceRuntime, updateWorkspaceSchedule, workspaceScheduleStatus, type ScheduleCommand, type WorkspaceScheduleOptions } from "./workspaceSchedule.js";
@@ -568,6 +569,22 @@ describe("scheduled upload authority", () => {
     const left = await runCli(["workspace", "push", "--scheduled"], { homeDirectory: mine.home, workspaceNow: now, workspaceLoadCalls: noRead, workspaceTransport: lost });
     expect(left.exitCode).toBe(1); expect(left.stderr).toContain("a retained batch that no scheduled run sent");
     expect(lost.mock.calls.length).toBe(calls); expect(noRead).not.toHaveBeenCalled();
+  });
+  it("a scheduled run that reads for longer than Workspace takes a batch still lands: it is signed when its facts are ready", async () => {
+    for (const started of [now, "2026-11-08T23:55:00.000Z"]) {
+      const { home } = await machine(); await install(home);
+      const ready = new Date(Date.parse(started) + 19 * 60_000).toISOString();
+      let clock = started;
+      vi.spyOn(workspaceClock, "now").mockImplementation(() => clock);
+      const bodies: string[] = [];
+      // Workspace refuses a batch signed more than 10 minutes ago, whatever day it is by then.
+      const tenMinutes = async (path: string, body: string, token: string) => { bodies.push(body);
+        return Date.parse(clock) - Date.parse((JSON.parse(body) as { generatedAt: string }).generatedAt) > 10 * 60_000
+          ? { status: 409, body: { state: "refused", reason: "expired" } } : accepting(path, body, token); };
+      const run = await runCli(["workspace", "push", "--scheduled"], { homeDirectory: home, workspaceLoadCalls: async () => { clock = ready; return loaded(); }, workspaceTransport: tenMinutes });
+      expect(run.stderr).toBe(""); expect(run.exitCode).toBe(0); expect(bodies).toHaveLength(1);
+      expect(JSON.parse(bodies[0]!)).toMatchObject({ generatedAt: ready });
+    }
   });
   it("does not read local facts after connection expiry or send after consent is removed during the scan", async () => {
     const { home, state, save } = await machine(); await install(home);

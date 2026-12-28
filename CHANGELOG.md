@@ -6,6 +6,98 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
+## 0.9.22 (2026-12-28)
+
+- **A Codex session can no longer make every run hang.** Codex sessions are read
+  from the end, 16 MB at a time. When a line break was the very first byte of such a
+  step, or of the whole file, the receipt and `glance` never finished and kept a
+  processor busy, and so did every run after that while the session stayed the same.
+  It mostly takes a session larger than 16 MB. Every version since 0.6.1 has this
+  fault; only `workspace push` reads these files another way.
+- **`workspace push` no longer stops over a sub-agent's early copy of a reply.**
+  Claude Code opens a sub-agent's transcript with the parent reply that started
+  it, and can write that copy before the reply is finished, with a placeholder as
+  its output count. The reader took the two copies for contradicting evidence, so
+  the push, including the daily sync, failed with `unsupported_token_shape` and
+  sent nothing, and receipts left that reply's cost out. A copy whose stop reason is
+  still `null` now gives way to the finished reply when every other count agrees, so
+  a total can go up after the update. Any other disagreement still stops the push.
+  Saved scan results are read again once after the update.
+- **A slow read no longer makes a batch too old to send.** `workspace push` signed
+  its batch with the time the command began, and Workspace refuses a batch signed
+  more than 10 minutes ago. Daily sync reads at low priority, so on a busy machine,
+  or one that slept partway, the reading alone could take longer. The batch is now
+  signed when its facts are ready, and holds the same closed days as before.
+- **Daily sync needs one command after the update.** The daily job keeps the version
+  that set it up, so neither fix reaches it by itself. Run
+  `npx aibill@latest workspace push --schedule daily` once on each machine that has it.
+- **A normal run no longer reads every Claude Code transcript.** To find unused
+  tools and context problems, each run read all of them in full, however old, and
+  the very first run read them twice. What a transcript says about tool use now
+  stays in the private cache until that transcript changes. On a machine with 7 GB
+  of Claude Code transcripts, a normal `glance` went from about 37 to 8 seconds and
+  from 2.8 to 1 GB of memory, and the very first one from 67 to 34 seconds. The
+  first run after the update reads every transcript once more.
+- **The very first run no longer waits for the disk after each transcript.** With
+  3,000 small transcripts it went from 41 to 3 seconds. What two readers of one run
+  save at the same moment is kept as well; before, one could undo the other, and the
+  next run read those transcripts again.
+- **Fewer secrets can reach the private cache.** A transcript can hold a key or
+  pasted text where the name of a tool, command or file belongs. What the cache now
+  keeps about a Claude Code transcript's tool use, it only keeps if every name in it
+  looks like one. If one doesn't, the next run reads that transcript again. Names
+  from Codex sessions, and file names from both agents, lose known keys, and a web
+  address its sign-in, query and fragment, before they are kept or shown.
+- **A deleted Codex session no longer leaves its prompts in the cache.** While a
+  session over 64 MB isn't read to its end, the private cache also holds the text of
+  its last prompts, up to 12, without known keys. Since 0.9.0 they stayed when such a
+  session was deleted. Now the next receipt or `glance` removes them, at the earliest
+  10 minutes after they were saved. If the sessions folder itself is missing or can't
+  be read they stay, because its drive may only be disconnected.
+- **Deleting a transcript clears part of the cache.** The next run removes what was
+  kept about the tool use of a deleted Claude Code transcript. The rest stays for both
+  agents, as before: token counts, times, model, project, a short label for what the
+  session was about (up to three words from your prompts, or its title), names of
+  files it worked on, and for Codex the tools and MCP servers it used. Deleting the
+  folder `~/.aibill/cache` clears all of it, and the next run builds it again.
+- **On Node.js 24, the receipt and `glance` no longer miss usage.** Node.js 24 also
+  ends a line at U+2028 and U+2029, two rare characters that can stand inside pasted
+  text. A reply on such a line was reported as unreadable and its tokens were not
+  counted. Usage saved before the update is counted once more.
+- **`glance` remembers where the newest session works.** A few runs after that
+  session's last reply it took an older session's folder, or none. It then left out
+  the project's MCP servers and skills and could call the context healthy, and
+  `glance --project` dropped a running token test.
+- **A leftover `.git` folder above `~/.aibill` no longer turns the cache off.** The
+  cache asks Git whether a repository around it tracks it, and stays off when Git
+  can't say, so every run was a very first run. When Git finds no repository there
+  and the `.git` folder holds no index, nothing was ever tracked, and the cache works.
+  A damaged repository that has an index still keeps it off.
+- **New fields from OpenAI and Cursor no longer look like a fault.** In December
+  OpenAI added a list price, the model and three more labels to its cost rows, and
+  Cursor added totals to its team spend. The amounts stayed right, but
+  `doctor --sources` showed the source as failed over an "unknown field". The tool
+  knows these fields now; what OpenAI charged stays the only figure it counts, never
+  the list price. An OpenAI cost row without a quantity, which OpenAI allows, no
+  longer marks the whole read as incomplete. An old message goes away with the next
+  `sync-provider`.
+- **A GitHub Copilot seat that turns up on two pages is kept.** The two copies could
+  get slightly different times. They were then taken for a contradiction, and both
+  were left out.
+- **Claude Opus 5.6, Claude Sonnet 5.6, GPT-6.3 Astra and Gemini Helium have a
+  price.** Until now the tool counted their tokens, left their cost out of the total
+  and said so. If you use them, your totals go up, also for sessions from before the
+  update. Each has the rates of the model before it: Claude Opus 5.5, Claude Sonnet
+  5.5, GPT-6.2 Astra and Gemini Hydrogen. They count from the day each model came
+  out: December 21 for both Claude models, December 11 for GPT-6.3 Astra and
+  December 18 for Gemini Helium. One gap stays, as on GPT-6.2 Astra: when a single
+  Codex request goes over 272,000 tokens, that day's cost for the model in that
+  project is still missing. The evidence is
+  `provider-contracts/model-pricing-2026-12-27.json`.
+- **All 19 provider pages were read again on December 27.** No rate the tool already
+  used has changed. The review is
+  `docs/sources/provider-contract-review-2026-12-27.md`.
+
 ## 0.9.21 (2026-12-06)
 
 - **Promotes self-serve machine pairing (`0.9.20`) and prior-month lookback to `latest`.**

@@ -16,6 +16,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { trackedByGit } from "./gitTracking.js";
 import { localAgentQualitativeParserVersion } from "./localAgentLogs.js";
 import type {
   LocalAgentQualitativeIndexAdapter,
@@ -207,6 +208,9 @@ const callSchema = z.object({
   // The transcript's first dated line (Claude Code): the cross-session rule
   // tells a fork from its original with it, so a cached call must keep it.
   transcriptStartedAt: isoTimestamp.optional(),
+  // An unfinished copy of a parent response must stay recognizable, or a warm
+  // cache would read it as contradicting the finished one.
+  responseUnfinished: z.literal(true).optional(),
   subagentId: opaqueIdentifier.optional(),
   subagentCompletions: z.array(subagentCompletionSchema).max(10_000).optional(),
   rateLimits: rateLimitsSchema.optional(),
@@ -760,15 +764,13 @@ async function ensureDefaultCacheGitPrivacy(
   }
 
   const relativeDirectory = relative(gitRoot, aibillDirectory);
-  const tracked = await execFile("git", ["-C", gitRoot, "ls-files", "--", relativeDirectory], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024
-  }).then(({ stdout }) => stdout.trim()).catch(() => {
+  const tracked = await trackedByGit(gitRoot, relativeDirectory).catch(() => {
     throw new QualitativeIndexCacheError(
       "unsafe_directory",
       "Private aibill cache tracking status could not be verified."
     );
   });
+  if (tracked === undefined) return;
   if (tracked) {
     throw new QualitativeIndexCacheError("unsafe_directory", "Private aibill cache is already tracked by Git.");
   }

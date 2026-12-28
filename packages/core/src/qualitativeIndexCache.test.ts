@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rm,
   stat,
   symlink,
   utimes,
@@ -213,6 +214,7 @@ describe("private qualitative index cache", () => {
         usage: { inputTokens: 10, outputTokens: 5 },
         sessionId: "parent-session",
         subagentId: "a1234567890abcdef",
+        responseUnfinished: true,
         subagentCompletions: [
           { subagentId: "a1234567890abcdef", observedAt: "2026-08-15T12:05:00.000Z" }
         ]
@@ -224,6 +226,7 @@ describe("private qualitative index cache", () => {
     await expect(adapter.read(claudeKey)).resolves.toMatchObject({
       calls: [{
         subagentId: "a1234567890abcdef",
+        responseUnfinished: true,
         subagentCompletions: [
           { subagentId: "a1234567890abcdef", observedAt: "2026-08-15T12:05:00.000Z" }
         ]
@@ -527,6 +530,37 @@ describe("private qualitative index cache", () => {
       "-C", syntheticHome, "status", "--short", "--", ".aibill"
     ], { encoding: "utf8" });
     expect(stdout).toBe("");
+  });
+
+  it("saves below a .git without an index, but not below a repository Git can't read or reach", async () => {
+    const syntheticHome = await mkdtemp(join(tmpdir(), "aibill-qual-index-damaged-git-"));
+    await mkdir(join(syntheticHome, ".git"));
+    await writeFile(join(syntheticHome, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const adapter = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+
+    await adapter.write(key(), value());
+    await expect(adapter.read(key())).resolves.toBeDefined();
+    // Should the repository ever be mended, this keeps the cache out of it.
+    expect(await readFile(join(syntheticHome, ".aibill", ".gitignore"), "utf8"))
+      .toBe("*\n");
+
+    // Git says the same of a repository it can't read at the moment. An index means it tracks something.
+    await writeFile(join(syntheticHome, ".git", "index"), "");
+    const tracking = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+    await expect(tracking.write(key(), value())).rejects.toMatchObject({ code: "unsafe_directory" });
+
+    // A link may lead to a disk that isn't there at the moment.
+    await rm(join(syntheticHome, ".git"), { recursive: true });
+    await mkdir(join(syntheticHome, "elsewhere"));
+    await symlink(join(syntheticHome, "elsewhere"), join(syntheticHome, ".git"));
+    const linked = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+    await expect(linked.write(key(), value())).rejects.toMatchObject({ code: "unsafe_directory" });
+
+    await rm(join(syntheticHome, ".git"));
+    await writeFile(join(syntheticHome, ".git"), "gitdir: /nowhere/.git/worktrees/home\n");
+    const next = createQualitativeIndexCacheAdapter({ homeDirectory: syntheticHome });
+    await expect(next.read(key())).rejects.toMatchObject({ code: "unsafe_directory" });
+    await expect(next.write(key(), value())).rejects.toMatchObject({ code: "unsafe_directory" });
   });
 
   it("evicts old entries to the configured bounded count while retaining the new entry", async () => {

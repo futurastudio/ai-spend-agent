@@ -204,6 +204,18 @@ export function redactSecrets(text: string): string {
   return redacted;
 }
 
+/**
+ * A file, tool or helper name without the keys in it. `redactSecrets` also
+ * finds one in "task-rename-the-settings-page.md"; a real key doesn't start in
+ * the middle of a word, so such a name stays whole. "%3D" isn't a word.
+ */
+export function redactNameSecrets(name: string): string {
+  const redacted = redactSecrets(name);
+  return /(?<![A-Za-z0-9])\[REDACTED\]|%[0-9A-Fa-f]{2}\[REDACTED\]/.test(redacted)
+    ? redacted
+    : name;
+}
+
 function detectSecretNames(text: string): string[] {
   const names = new Set<string>();
   let match: RegExpExecArray | null;

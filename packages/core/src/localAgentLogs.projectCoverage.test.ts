@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  latestObservedWorkingDirectory,
   loadLocalAgentFinancialUsage,
   loadLocalAgentUsage,
   localAgentFinancialParserVersion,
@@ -13,6 +14,7 @@ import {
   createProjectIndexAdapters,
   projectIndexFinancialParserVersion
 } from "./projectIndexStore.js";
+import { loadToolInvocations } from "./toolInvocations.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -310,6 +312,108 @@ describe("A2 budget exemption and per-project coverage", () => {
       .toEqual(cold.calls.map(({ workingDirectory: _w, workingDirectoryRef: _r, ...call }) => call));
     expect(warm.diagnostics).toEqual(cold.diagnostics);
     expect(warm.filesParsed).toBe(cold.filesParsed);
+  });
+
+  it("still knows where the newest call was made when every call comes from the cache", async () => {
+    const { home, cacheDirectory } = await isolatedHome();
+    const projects = join(home, ".claude", "projects");
+    const rollouts = join(home, "rollouts");
+    await mkdir(rollouts);
+    const claude = (hour: number, cwd: string) => (
+      claudeTranscriptLine(`2026-08-16T${hour}:00:00.000Z`).replace("/tmp/example-project", cwd)
+    );
+    const codex = (hour: number, cwd: string) => [
+      { type: "session_meta", payload: { id: `session-${hour}`, cwd } },
+      { type: "turn_context", payload: { model: "gpt-5.6-codex", turn_id: "turn-1" } },
+      {
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { total_token_usage: { input_tokens: 1_000, output_tokens: 100, total_tokens: 1_100 } }
+        }
+      }
+    ].map((entry) => JSON.stringify({ timestamp: `2026-08-16T${hour}:00:00.000Z`, ...entry })).join("\n");
+    const newestDirectory = async () => {
+      const { financial } = createProjectIndexAdapters({ cacheDirectory });
+      return latestObservedWorkingDirectory((await loadLocalAgentFinancialUsage({
+        claudeProjectsDir: projects,
+        codexSessionsDir: rollouts,
+        geminiSessionsDir: join(home, "no-gemini-here"),
+        financialIndex: financial
+      })).calls);
+    };
+
+    // A Claude Code session can move on, so the end of its transcript counts.
+    const pastedText = `${JSON.stringify({ type: "user", text: "x".repeat(300 * 1024) })}\n`;
+    await writeFile(
+      join(projects, "p1", "moved.jsonl"),
+      [claude(12, "/tmp/first"), pastedText, claude(13, "/tmp/last")].join("")
+    );
+    await writeFile(join(rollouts, "rollout-older.jsonl"), codex(11, "/tmp/older"));
+    for (const run of ["first", "second", "third"]) {
+      expect(await newestDirectory(), run).toBe("/tmp/last");
+    }
+
+    // The newest call can be in a file that others were written after.
+    await writeFile(join(rollouts, "rollout-newest.jsonl"), codex(14, "/tmp/codex"));
+    await writeFile(join(rollouts, "rollout-written-last.jsonl"), codex(10, "/tmp/older"));
+    for (const run of ["first", "second", "third"]) {
+      expect(await newestDirectory(), run).toBe("/tmp/codex");
+    }
+  });
+
+  it("leaves the tool use of every transcript it read for the invocation loader", async () => {
+    const { home, cacheDirectory } = await isolatedHome();
+    const projects = join(home, ".claude", "projects");
+    const withTool = (id: string, text: string) => {
+      const line = JSON.parse(claudeTranscriptLine("2026-08-16T10:00:00.000Z"));
+      line.requestId = `request-${id}`;
+      line.message.id = `message-${id}`;
+      line.message.content = [
+        { type: "text", text },
+        { type: "tool_use", name: "Skill", input: { skill: `skill-${id}` } }
+      ];
+      return JSON.stringify(line);
+    };
+    // Usage is counted on lines that also end at a lone "\r", tool use on "\n"
+    // lines only. One pass has to keep both. U+2028 inside a text ends neither,
+    // though the readline of Node 24 takes it for a line end.
+    await writeFile(join(projects, "p1", "a.jsonl"), [
+      withTool("one", "plain"),
+      `${withTool("two", "windows")}\r`,
+      withTool("three", "line\u2028separator"),
+      withTool("four", "cut").replace(",", ",\r"),
+      "not json",
+      ""
+    ].join("\n"), { mode: 0o600 });
+    const { financial, claudeInvocations } = createProjectIndexAdapters({ cacheDirectory });
+    const written: string[] = [];
+    const claudeInvocationIndex = {
+      ...claudeInvocations,
+      write: async (...[key, evidence]: Parameters<typeof claudeInvocations.write>) => {
+        written.push(key.pathHash);
+        await claudeInvocations.write(key, evidence);
+      }
+    };
+    const base = {
+      claudeProjectsDir: projects,
+      codexSessionsDir: join(home, "no-codex-here"),
+      geminiSessionsDir: join(home, "no-gemini-here")
+    };
+    const usage = await loadLocalAgentFinancialUsage({
+      ...base,
+      financialIndex: financial,
+      claudeInvocationIndex
+    });
+    expect(usage.calls).toHaveLength(3);
+    expect(usage.sourceScans[0]?.malformedLines).toBe(3);
+    expect(usage).toEqual(await loadLocalAgentFinancialUsage(base));
+
+    const invocations = await loadToolInvocations({ ...base, claudeInvocationIndex });
+    expect(invocations.invokedSkills)
+      .toEqual(["skill-four", "skill-one", "skill-three", "skill-two"]);
+    expect(invocations).toEqual(await loadToolInvocations(base));
+    expect(written).toHaveLength(1);
   });
 
   it("keeps the loader and store financial parser versions in lockstep", () => {
