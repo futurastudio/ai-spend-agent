@@ -39,13 +39,13 @@ published (see its section).
   from 2.8 to 1 GB of memory, and the very first one from 67 to 34 seconds. The
   first run after the update reads every transcript once more.
 - **The very first run no longer waits for the disk after each transcript.** With
-  3,000 small transcripts it went from 41 to 3 seconds. What two readers save at the
-  same moment is kept as well; before, one could undo the other, and the next run
-  read those transcripts again.
+  3,000 small transcripts it went from 41 to 3 seconds. What two readers of one run
+  save at the same moment is kept as well; before, one could undo the other, and the
+  next run read those transcripts again.
 - **Fewer secrets can reach the private cache.** A transcript can hold a key or
   pasted text where the name of a tool, command or file belongs. What the cache now
   keeps about a Claude Code transcript's tool use, it only keeps if every name in it
-  is plainly a name. If one isn't, the next run reads that transcript again. Names
+  looks like one. If one doesn't, the next run reads that transcript again. Names
   from Codex sessions, and file names from both agents, lose known keys, and a web
   address its sign-in, query and fragment, before they are kept or shown.
 - **A deleted Codex session no longer leaves its prompts in the cache.** While a
@@ -60,10 +60,10 @@ published (see its section).
   session was about (up to three words from your prompts, or its title), names of
   files it worked on, and for Codex the tools and MCP servers it used. Deleting the
   folder `~/.aibill/cache` clears all of it, and the next run builds it again.
-- **Node.js 24 no longer misses usage.** It also ends a line at U+2028 and U+2029,
-  two rare characters that can stand inside pasted text. A reply on such a line was
-  reported as unreadable and its tokens were not counted. Usage saved before the
-  update is counted once more.
+- **On Node.js 24, the receipt and `glance` no longer miss usage.** Node.js 24 also
+  ends a line at U+2028 and U+2029, two rare characters that can stand inside pasted
+  text. A reply on such a line was reported as unreadable and its tokens were not
+  counted. Usage saved before the update is counted once more.
 - **`glance` remembers where the newest session works.** A few runs after that
   session's last reply it took an older session's folder, or none. It then left out
   the project's MCP servers and skills and could call the context healthy, and
