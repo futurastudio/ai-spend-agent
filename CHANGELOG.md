@@ -6,7 +6,7 @@ release tags identify the Git source for tagged npm releases; 0.5.6 is the
 historical untagged exception, and `v0.9.16` is a tag that was never
 published (see its section).
 
-## 0.9.22 (unreleased)
+## 0.9.22 (2026-12-28)
 
 - **A Codex session can no longer make every run hang.** Codex sessions are read
   from the end, 16 MB at a time. When a line break was the very first byte of such a
