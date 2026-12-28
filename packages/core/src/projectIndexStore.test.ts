@@ -1,6 +1,6 @@
-import { mkdtemp, chmod, lstat, mkdir, open, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, chmod, lstat, mkdir, open, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createProjectIndexAdapters,
@@ -670,6 +670,86 @@ describe("projectIndexStore", () => {
       expect(await readdir(folder)).toEqual([`${pathHash}.json`]);
       expect((await readdir(join(folder, ".."))).sort()).toEqual([version, newer]);
       expect(await adapters.claudeInvocations.read(key)).toEqual(evidence);
+    });
+  });
+
+  describe("clean-ups", () => {
+    type Store = Awaited<ReturnType<typeof filledStore>>;
+    // Whoever adds a clean-up adds it here: the first test asks for it.
+    const cleanUps: Record<string, (adapters: Store["adapters"]) => Promise<unknown>> = {
+      "claudeInvocations.keepOnly": (adapters) => adapters.claudeInvocations.keepOnly(new Set()),
+      collectGarbage: (adapters) => adapters.collectGarbage({ retainPathHashes: new Set(), graceMs: 0 }),
+      keepOnlyStreamCheckpoints: (adapters) => adapters.keepOnlyStreamCheckpoints!("codex", new Set())
+    };
+    const runAll = async (adapters: Store["adapters"]) => {
+      for (const cleanUp of Object.values(cleanUps)) await cleanUp(adapters);
+    };
+    const below = async (folder: string, kind: "isFile" | "isDirectory") =>
+      (await readdir(folder, { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry[kind]())
+        .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
+        .sort();
+
+    /** One file of each kind, an hour old, and every session gone. */
+    async function filledStore() {
+      const { adapters, cacheDirectory } = await isolatedStore();
+      await adapters.qualitative.write(qualitativeKey(), callValue("history"));
+      await adapters.writeStreamCheckpoint("codex", pathHash, {
+        pin: { dev: 1, ino: 2, birthtimeMs: 3 },
+        parserVersion: localAgentQualitativeParserVersion,
+        collectInvocationEvidence: false,
+        sinceIso: null,
+        offset: 64,
+        prefixProbe: { bytes: 64, sha256: "c".repeat(64) },
+        reducerState: {}
+      });
+      await adapters.claudeInvocations.write({ pathHash, fileIdentity: "1:2:3:4:5:6" }, {
+        sessionId: "session-1",
+        isSubagent: false,
+        lastActivityAt: "2026-08-17T12:00:00.000Z",
+        startedAt: 1_786_968_000_000,
+        names: [],
+        compactions: [],
+        commands: [],
+        responses: []
+      });
+      const store = join(cacheDirectory, "project-index-v2");
+      await mkdir(join(store, "invocations", "v1"), { mode: 0o700 });
+      await writeFile(join(store, "invocations", "v1", `${pathHash}.json`), "{}", { mode: 0o600 });
+      const anHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      for (const file of await below(store, "isFile")) await utimes(join(store, file), anHourAgo, anHourAgo);
+      return { adapters, store };
+    }
+
+    it("are all known to these tests", async () => {
+      const functions = (value: object, path = ""): string[] => Object.entries(value).flatMap(([name, member]) => (
+        typeof member === "function" ? [path + name] : functions(member as object, `${path}${name}.`)
+      ));
+      const { adapters } = await isolatedStore();
+      expect(functions(adapters).filter((name) => !/(?:^|\.)(?:read|write|delete)/.test(name)).sort())
+        .toEqual(Object.keys(cleanUps).sort());
+    });
+
+    it("leave nothing of a session that is gone", async () => {
+      const { adapters, store } = await filledStore();
+      await runAll(adapters);
+      expect(await below(store, "isFile")).toEqual([]);
+    });
+
+    it("delete nothing outside the store, whichever of its folders is a link", async () => {
+      for (const folder of [".", ...await below((await filledStore()).store, "isDirectory")]) {
+        const { adapters, store } = await filledStore();
+        const outside = await mkdtemp(join(tmpdir(), "aibill-index-outside-"));
+        cleanups.push(() => rm(outside, { recursive: true, force: true }));
+        // The folder moves out of the store, and a link to it takes its place.
+        await rename(join(store, folder), join(outside, "moved"));
+        await symlink(join(outside, "moved"), join(store, folder));
+        const files = await below(outside, "isFile");
+        expect(files).not.toEqual([]);
+
+        await runAll(adapters);
+        expect(await below(outside, "isFile"), `${join("project-index-v2", folder)} is a link`).toEqual(files);
+      }
     });
   });
 

@@ -205,6 +205,20 @@ export type ProjectIndexAdapters = LocalAgentStreamCheckpointAdapter & {
 export const projectIndexGcGraceMs = 10 * 60 * 1_000;
 
 /**
+ * The names in a folder of the store, for a clean-up that deletes there. None
+ * if that folder, or one above it up to the store itself, is a link: what lies
+ * behind it may be somebody else's. Every clean-up takes its names from here.
+ */
+async function listForCleanUp(storeRoot: string, ...folders: string[]): Promise<string[]> {
+  let directory = storeRoot;
+  for (const folder of [".", ...folders]) {
+    directory = join(directory, folder);
+    if (!(await lstat(directory)).isDirectory()) return [];
+  }
+  return readdir(directory);
+}
+
+/**
  * Sharded per-transcript store. Entry documents are lock-free: writes are
  * private O_EXCL temp files atomically renamed over the shard path, so readers
  * observe either complete version and concurrent same-key writers converge on
@@ -377,13 +391,14 @@ export function createProjectIndexAdapters(
       keepOnly: async (pathHashes) => withStoreRoot(false, async (storeRoot) => {
         const current = join(storeRoot, invocationsDirectory);
         const versions = join(current, "..");
-        for (const name of await readdir(versions)) {
+        for (const name of await listForCleanUp(storeRoot, "invocations")) {
           const version = /^v(\d+)$/.exec(name)?.[1];
           if (version && Number(version) < claudeInvocationEvidenceVersion) {
             await rm(join(versions, name), { recursive: true, force: true });
           }
         }
-        for (const name of await readdir(current)) {
+        const currentVersion = `v${claudeInvocationEvidenceVersion}`;
+        for (const name of await listForCleanUp(storeRoot, "invocations", currentVersion)) {
           // Also what a killed run left of a save: "HASH.json.PID.ID.tmp".
           const pathHash = /^([a-f0-9]{64})\.json/.exec(name)?.[1];
           if (pathHash && !pathHashes.has(pathHash)) await rm(join(current, name), { force: true });
@@ -468,7 +483,7 @@ export function createProjectIndexAdapters(
     keepOnlyStreamCheckpoints: async (agent, pathHashes) => withStoreRoot(false, async (storeRoot) => {
       const directory = join(storeRoot, "checkpoints");
       const justSaved = Date.now() - projectIndexGcGraceMs;
-      for (const name of await readdir(directory)) {
+      for (const name of await listForCleanUp(storeRoot, "checkpoints")) {
         // Also what a killed run left of a save: "HASH.json.PID.ID.tmp".
         const pathHash = /^([a-f0-9]{64})\.json/.exec(name)?.[1];
         if (!pathHash || pathHashes.has(pathHash)) continue;
@@ -496,13 +511,13 @@ export function createProjectIndexAdapters(
         const cutoff = Date.now() - Math.max(0, graceMs);
         let removed = 0;
         const entriesRoot = join(storeRoot, "entries");
-        const shards = await readdir(entriesRoot).catch((error: unknown) => {
+        const shards = await listForCleanUp(storeRoot, "entries").catch((error: unknown) => {
           if (isNodeError(error, "ENOENT")) return [] as string[];
           throw error;
         });
         for (const shard of shards) {
           const shardDirectory = join(entriesRoot, shard);
-          const files = await readdir(shardDirectory).catch(() => [] as string[]);
+          const files = await listForCleanUp(storeRoot, "entries", shard).catch(() => [] as string[]);
           for (const file of files) {
             const target = join(shardDirectory, file);
             const info = await lstat(target).catch(() => undefined);
@@ -526,7 +541,7 @@ export function createProjectIndexAdapters(
         // Checkpoints age out on the same retain/grace rule: an orphaned
         // checkpoint is a restart at worst, never lost complete evidence.
         const checkpointsRoot = join(storeRoot, "checkpoints");
-        const checkpointFiles = await readdir(checkpointsRoot).catch(() => [] as string[]);
+        const checkpointFiles = await listForCleanUp(storeRoot, "checkpoints").catch(() => [] as string[]);
         for (const file of checkpointFiles) {
           const target = join(checkpointsRoot, file);
           const info = await lstat(target).catch(() => undefined);
