@@ -13,9 +13,10 @@ published (see its section).
   it, and can write that copy before the reply is finished, with a placeholder as
   its output count. The reader took the two copies for contradicting evidence, so
   the push, including the daily sync, failed with `unsupported_token_shape` and
-  sent nothing. A copy whose stop reason is still `null` now gives way to the
-  finished reply when every other count agrees. Any other disagreement still stops
-  the push. Saved scan results are read again once after the update.
+  sent nothing, and receipts left that reply's cost out. A copy whose stop reason is
+  still `null` now gives way to the finished reply when every other count agrees, so
+  a total can go up after the update. Any other disagreement still stops the push.
+  Saved scan results are read again once after the update.
 - **A slow read no longer makes a batch too old to send.** `workspace push` signed
   its batch with the time the command began, and Workspace refuses a batch signed
   more than 10 minutes ago. Daily sync reads at low priority, so on a busy machine,
