@@ -21,6 +21,9 @@ published (see its section).
   more than 10 minutes ago. Daily sync reads at low priority, so on a busy machine,
   or one that slept partway, the reading alone could take longer. The batch is now
   signed when its facts are ready, and holds the same closed days as before.
+- **Daily sync needs one command after the update.** The daily job keeps the version
+  that set it up, so neither fix reaches it by itself. Run
+  `npx aibill@latest workspace push --schedule daily` once on each machine that has it.
 - **A normal run no longer reads every Claude Code transcript.** To find unused
   tools and context problems, each run read all of them in full, however old, and
   the very first run read them twice. What a transcript says about tool use now
