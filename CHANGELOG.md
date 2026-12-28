@@ -59,6 +59,11 @@ published (see its section).
   the list price. An OpenAI cost row without a quantity, which OpenAI allows, no
   longer marks the whole read as incomplete. An old message goes away with the next
   `sync-provider`.
+- **All 19 provider pages were read again on December 27.** No rate the tool uses
+  has changed. Four new models have no price in it yet: Claude Opus 5.6, Claude
+  Sonnet 5.6, GPT-6.3 Astra and Gemini Helium. The tool counts their tokens, leaves
+  their cost out of the total and says so. The review is
+  `docs/sources/provider-contract-review-2026-12-27.md`.
 
 ## 0.9.21 (2026-12-06)
 
