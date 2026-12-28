@@ -10,10 +10,10 @@ published (see its section).
 
 - **A Codex session can no longer make every run hang.** Codex sessions are read
   from the end, 16 MB at a time. When a line break was the very first byte of such a
-  step, or of the whole file, the reading never ended: the receipt and `glance`
-  printed nothing and kept a processor busy, and so did every run after that. It
-  mostly takes a session larger than 16 MB. Every version since 0.6.1 has this fault;
-  only `workspace push` reads these files another way.
+  step, or of the whole file, the receipt and `glance` never finished and kept a
+  processor busy, and so did every run after that while the session stayed the same.
+  It mostly takes a session larger than 16 MB. Every version since 0.6.1 has this
+  fault; only `workspace push` reads these files another way.
 - **`workspace push` no longer stops over a sub-agent's early copy of a reply.**
   Claude Code opens a sub-agent's transcript with the parent reply that started
   it, and can write that copy before the reply is finished, with a placeholder as
@@ -48,12 +48,18 @@ published (see its section).
   is plainly a name. If one isn't, the next run reads that transcript again. Names
   from Codex sessions, and file names from both agents, lose known keys, and a web
   address its sign-in, query and fragment, before they are kept or shown.
+- **A deleted Codex session no longer leaves its prompts in the cache.** While a
+  session over 64 MB isn't read to its end, the private cache also holds the text of
+  its last prompts, up to 12, without known keys. Since 0.9.0 they stayed when such a
+  session was deleted. Now the next receipt or `glance` removes them, at the earliest
+  10 minutes after they were saved. If the sessions folder itself is missing or can't
+  be read they stay, because its drive may only be disconnected.
 - **Deleting a transcript clears part of the cache.** The next run removes what was
-  kept about the tool use of a deleted Claude Code transcript. The rest stays, as
-  before, and so does all that was kept about a deleted Codex session: token counts,
-  times, model, project, the session's title, names of files it worked on, and for
-  Codex the tools it used. Deleting the folder `~/.aibill/cache` clears all of it, and
-  the next run builds it again.
+  kept about the tool use of a deleted Claude Code transcript. The rest stays for both
+  agents, as before: token counts, times, model, project, a short label for what the
+  session was about (up to three words from your prompts, or its title), names of
+  files it worked on, and for Codex the tools and MCP servers it used. Deleting the
+  folder `~/.aibill/cache` clears all of it, and the next run builds it again.
 - **Node.js 24 no longer misses usage.** It also ends a line at U+2028 and U+2029,
   two rare characters that can stand inside pasted text. A reply on such a line was
   reported as unreadable and its tokens were not counted. Usage saved before the
@@ -75,6 +81,9 @@ published (see its section).
   the list price. An OpenAI cost row without a quantity, which OpenAI allows, no
   longer marks the whole read as incomplete. An old message goes away with the next
   `sync-provider`.
+- **A GitHub Copilot seat that turns up on two pages is kept.** The two copies could
+  get slightly different times. They were then taken for a contradiction, and both
+  were left out.
 - **All 19 provider pages were read again on December 27.** No rate the tool uses
   has changed. Four new models have no price in it yet: Claude Opus 5.6, Claude
   Sonnet 5.6, GPT-6.3 Astra and Gemini Helium. The tool counts their tokens, leaves
