@@ -84,10 +84,18 @@ published (see its section).
 - **A GitHub Copilot seat that turns up on two pages is kept.** The two copies could
   get slightly different times. They were then taken for a contradiction, and both
   were left out.
-- **All 19 provider pages were read again on December 27.** No rate the tool uses
-  has changed. Four new models have no price in it yet: Claude Opus 5.6, Claude
-  Sonnet 5.6, GPT-6.3 Astra and Gemini Helium. The tool counts their tokens, leaves
-  their cost out of the total and says so. The review is
+- **Claude Opus 5.6, Claude Sonnet 5.6, GPT-6.3 Astra and Gemini Helium have a
+  price.** Until now the tool counted their tokens, left their cost out of the total
+  and said so. If you use them, your totals go up, also for sessions from before the
+  update. Each has the rates of the model before it: Claude Opus 5.5, Claude Sonnet
+  5.5, GPT-6.2 Astra and Gemini Hydrogen. They count from the day each model came
+  out: December 21 for both Claude models, December 11 for GPT-6.3 Astra and
+  December 18 for Gemini Helium. One gap stays, as on GPT-6.2 Astra: when a single
+  Codex request goes over 272,000 tokens, that day's cost for the model in that
+  project is still missing. The evidence is
+  `provider-contracts/model-pricing-2026-12-27.json`.
+- **All 19 provider pages were read again on December 27.** No rate the tool already
+  used has changed. The review is
   `docs/sources/provider-contract-review-2026-12-27.md`.
 
 ## 0.9.21 (2026-12-06)

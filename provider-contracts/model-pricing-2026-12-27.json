@@ -1,0 +1,132 @@
+{
+  "retrievedAt": "2026-12-27",
+  "fetchedAt": "2026-12-28T02:29:19Z",
+  "currency": "USD",
+  "unit": "per million tokens",
+  "basis": "Standard API-equivalent estimates, not subscription charges, provider-reported spending or invoices. No Batch, Flex, fast mode, regional or negotiated adjustments. This additive evidence records the four models the pricing pages listed by 2026-12-27 that the table did not price, so usage on them counted as missing: Claude Opus 5.6 and Claude Sonnet 5.6, GPT-6.3 Astra, and Gemini Helium. Each has the standard rates of the model before it (Claude Opus 5.5, Claude Sonnet 5.5, GPT-6.2 Astra, Gemini Hydrogen). The rates are flat and carry no dated change: no usage under these IDs predates them. effectiveFrom is the release date the provider's own notes give for each model; Anthropic's notes state the price with it. Claude 4.6 and later models, except Claude Haiku 5.5, have no surcharge for long prompts; GPT-6.3 Astra moves the full request to the long-context rates above 272,000 input tokens. For these four models a cache-write rate the provider does not publish stays missing instead of taking the table's default. For Gemini Helium the paid tier is recorded. The pages were fetched in the evening of December 27, local time; fetchedAt is UTC. pageNormalizedSha256 is the SHA-256 of each page's text as scripts/provider-contract-lib.mjs normalizes it (normalizeOfficialDocument). Earlier evidence files are retained unchanged. alsoCompared names what else was read before the date of the table moved.",
+  "sources": [
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+    "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+    "https://platform.claude.com/docs/en/release-notes/overview",
+    "https://developers.openai.com/api/docs/pricing.md",
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md",
+    "https://developers.openai.com/api/docs/changelog.md",
+    "https://aistudio.google.com/docs/pricing.md",
+    "https://aistudio.google.com/docs/models/gemini-helium.md",
+    "https://aistudio.google.com/docs/changelog.md",
+    "https://aistudio.google.com/docs/caching.md"
+  ],
+  "pageNormalizedSha256": {
+    "https://platform.claude.com/docs/en/about-claude/pricing": "e66f9cedcc9d693b101349eb7b8155623dfbd2ac75a0c74924c7c1df38c430d6",
+    "https://platform.claude.com/docs/en/models/opus-5-6/overview": "27c96c9d181dd0299b7cb9ed4acef9142aa82abc698787453d463753221b2916",
+    "https://platform.claude.com/docs/en/models/sonnet-5-6/overview": "48e39c17b4ff5bc4112be111080a7d4a84180594ddb6f5641b1122c710142607",
+    "https://platform.claude.com/docs/en/release-notes/overview": "7369550eb9ce9e33c41059d490dfbe445d73bff65bc33fb2d64ac6a3a511ac11",
+    "https://developers.openai.com/api/docs/pricing.md": "db4efe1e1e9a0e524462dfacafcf9f56d97d08a141396b738b4ec15ebe019d53",
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md": "912aea045291344d8eefe0887e7389b6486bfdd9885ef8edb77b1963bb508ac4",
+    "https://developers.openai.com/api/docs/changelog.md": "d839e8e6348522bbc0bf5c00bc6b42d94e7fc1dbf01e067c7249031c4e2b5521",
+    "https://aistudio.google.com/docs/pricing.md": "69abee9747e7f4659151c25b422a71e08a14f96c78ee05566d0e678c6733562b",
+    "https://aistudio.google.com/docs/models/gemini-helium.md": "f8bc9cf4f6b2e6989e29515b061b778bdf0b35c0c835eba1d41fec4671db8fa6",
+    "https://aistudio.google.com/docs/changelog.md": "e00ac709eb56e2e47490ae0b2cb97940d44741fdfc71feceb312875fc7f73d53",
+    "https://aistudio.google.com/docs/caching.md": "670e689b472909e1a919a68bcd84372171bce4e0894e05861f97ebc4ea26c8a2"
+  },
+  "longPromptQuotes": {
+    "https://platform.claude.com/docs/en/about-claude/pricing": "Claude 4.6 and later models (except Claude Haiku 5.5) and Claude Mythos Preview include the full 1M token context window at standard pricing.",
+    "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md": "Above 272,000 input tokens, long-context rates apply to the entire request. Standard input costs $16, cached input costs $0.80, and output costs $60 per million tokens."
+  },
+  "models": [
+    {
+      "id": "claude-opus-5-6",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "modelPage": "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+      "quote": "Claude Opus 5.6 for long-running agentic coding and knowledge work $4 / MTok $20 / MTok $5 / MTok $8 / MTok $0.20 / MTok",
+      "modelPageQuote": "Input $4 / MTok Output $20 / MTok 5m cache write $5 / MTok 1h cache write $8 / MTok Cache read $0.20 / MTok",
+      "input": 4,
+      "output": 20,
+      "cacheWrite5m": 5,
+      "cacheWrite1h": 8,
+      "cacheRead": 0.2,
+      "effectiveFrom": "2026-12-21",
+      "effectiveFromSource": "https://platform.claude.com/docs/en/release-notes/overview",
+      "effectiveFromQuote": "December 21, 2026 We’ve launched Claude Opus 5.6 ( claude-opus-5-6 ), built for long-running agentic coding and knowledge work. It costs $4 USD per MTok of input and $20 USD per MTok of output."
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "modelPage": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+      "quote": "Claude Sonnet 5.6 The best combination of speed and intelligence $2 / MTok $10 / MTok $2.50 / MTok $4 / MTok $0.10 / MTok",
+      "modelPageQuote": "Input $2 / MTok Output $10 / MTok 5m cache write $2.50 / MTok 1h cache write $4 / MTok Cache read $0.10 / MTok",
+      "input": 2,
+      "output": 10,
+      "cacheWrite5m": 2.5,
+      "cacheWrite1h": 4,
+      "cacheRead": 0.1,
+      "effectiveFrom": "2026-12-21",
+      "effectiveFromSource": "https://platform.claude.com/docs/en/release-notes/overview",
+      "effectiveFromQuote": "December 21, 2026 ... We’ve launched Claude Sonnet 5.6 ( claude-sonnet-5-6 ), built for well-scoped coding, agent, and enterprise workloads. It costs $2 USD per MTok of input and $10 USD per MTok of output."
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "source": "https://developers.openai.com/api/docs/pricing.md",
+      "modelPage": "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md",
+      "quote": "| gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |",
+      "modelPageQuote": "| Input | $8 | 1M tokens | | Cached input | $0.4 | 1M tokens | | Cache writes | $10 | 1M tokens | | Output | $40 | 1M tokens |",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite30m": 10,
+      "cacheWrite12h": 20,
+      "abovePromptTokens": 272000,
+      "aboveInput": 16,
+      "aboveOutput": 60,
+      "aboveCacheRead": 0.8,
+      "aboveCacheWrite30m": 20,
+      "aboveCacheWrite12h": 40,
+      "cacheWriteSource": "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md",
+      "cacheWriteQuote": "The cache write price covers 30 minutes of retention. A 12-hour cache write costs $20 per million tokens for short-context requests at standard pricing. ... Cache writes cost $20 for 30 minutes or $40 for 12 hours per million tokens.",
+      "cacheWriteNote": "The table has no 12-hour write, and OpenAI publishes none for 1 hour, so usage that reports 1-hour writes on this ID stays unpriced. Codex sessions carry a count of the tokens they write to the cache. The reader does not read it, so those tokens price as plain input, $8 instead of $10 ($16 instead of $20 above the threshold), as on every OpenAI model.",
+      "effectiveFrom": "2026-12-11",
+      "effectiveFromSource": "https://developers.openai.com/api/docs/changelog.md",
+      "effectiveFromQuote": "#### Dec 11 Feature · Model: gpt-6.3-astra · API: v1/responses · API: v1/chat/completions",
+      "effectiveFromNote": "The note names the model on this day and no price, and no page read gives the rates a first day of their own."
+    },
+    {
+      "id": "gemini-helium",
+      "source": "https://aistudio.google.com/docs/pricing.md",
+      "modelPage": "https://aistudio.google.com/docs/models/gemini-helium.md",
+      "quote": "## Gemini Helium {#gemini-helium} ... Input price Free of charge $1.50 Output price (including thinking tokens) Free of charge $7.50 Context caching price Free of charge $0.075 Implicit caching only (explicit caching is not supported).",
+      "input": 1.5,
+      "output": 7.5,
+      "cacheRead": 0.075,
+      "cacheWriteSource": "https://aistudio.google.com/docs/caching.md",
+      "cacheWriteQuote": "Cache writes have no surcharge today. Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x your service tier's base input rate",
+      "cacheWriteNote": "The pricing page prints no write rate for Gemini Helium, and the caching page does not say whether the change of January 12, 2027 includes it. Until then written tokens bill as input, which is how they price here: a Gemini CLI session has no count of them. Usage that does report written tokens on this ID stays unpriced.",
+      "effectiveFrom": "2026-12-18",
+      "effectiveFromSource": "https://aistudio.google.com/docs/changelog.md",
+      "effectiveFromQuote": "## December 18, 2026 {#12-18-2026} * **Gemini Helium (`gemini-helium`) generally available (GA)**",
+      "effectiveFromNote": "The note names the model on this day and no price, and no page read gives the rates a first day of their own."
+    }
+  ],
+  "notPricedOnPurpose": [
+    {
+      "id": "gpt-6.3-astra-law",
+      "why": "A legal model configuration with a row of its own. As with GPT-6.2 Astra's, the exact-ID rule for the base model does not take it."
+    },
+    {
+      "id": "gpt-6.3-astra-healthcare",
+      "why": "A healthcare model configuration with a row of its own, for eligible customers."
+    },
+    {
+      "id": "kimi-k3.2-flash",
+      "why": "On Kimi's page with rates, but the page says it is not available on the Kimi API platform yet and asks to contact sales."
+    }
+  ],
+  "alsoCompared": {
+    "at": "2026-12-27",
+    "note": "Every rate the table holds for a model on these pages was compared with the page before PRICING_TABLE_AS_OF moved: 110 figures on Anthropic's page, 116 on OpenAI's, 15 on Google's and 66 on xAI's and Kimi's. None differs. DeepSeek's rates cannot be read again, see modelPricing.ts.",
+    "pageNormalizedSha256": {
+      "https://docs.x.ai/developers/models.md": "54d95ed800046e43731cf65c044382316131707299ffaf090858b6ebb4a6014b",
+      "https://platform.kimi.ai/docs/pricing/chat": "902a00df63f184e5f0a4eea8d6f3140aa345f6454607c49beb11e93aa176b611"
+    }
+  }
+}

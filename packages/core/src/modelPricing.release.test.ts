@@ -10,7 +10,92 @@ const solEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts
 const standardTablesEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts/model-pricing-2026-11-07.json", import.meta.url), "utf8"));
 const fableEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts/model-pricing-2026-11-13.json", import.meta.url), "utf8"));
 const newModelsEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts/model-pricing-2026-11-18.json", import.meta.url), "utf8"));
+const decemberEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts/model-pricing-2026-12-27.json", import.meta.url), "utf8"));
 const rowsEvidence = JSON.parse(readFileSync(new URL("../../../provider-contracts/model-pricing-2026-11-15.json", import.meta.url), "utf8"));
+
+describe("2026-12-27 reviewed Claude Opus 5.6, Claude Sonnet 5.6, GPT-6.3 Astra and Gemini Helium prices", () => {
+  type Row = {
+    id: string; quote: string; input: number; output: number; cacheRead: number; cacheWrite5m?: number; cacheWrite1h?: number;
+    cacheWrite30m?: number; cacheWriteQuote?: string; cacheWriteSource?: string; aboveCacheWrite30m?: number;
+    abovePromptTokens?: number; aboveInput?: number; aboveOutput?: number; aboveCacheRead?: number;
+    effectiveFrom: string; effectiveFromSource: string; effectiveFromQuote: string;
+  };
+  const rows = decemberEvidence.models as Row[];
+  const reviewed = decemberEvidence.retrievedAt as string;
+  // One million tokens of one component, with the request tier fixed by the given prompt.
+  const price = (model: string, component: Partial<TokenUsage>, tierPromptTokens: number, day: string) =>
+    estimateTokenCostsUsd(model, [{ inputTokens: 0, outputTokens: 0, ...component }], [tierPromptTokens], day);
+
+  it("is the review date of the price table", () => {
+    expect(PRICING_TABLE_AS_OF).toBe(reviewed);
+  });
+
+  it("records the four IDs once, each with the lines that price and date it, and hashes every page it cites", () => {
+    expect(rows.map((row) => row.id)).toEqual(["claude-opus-5-6", "claude-sonnet-5-6", "gpt-6.3-astra", "gemini-helium"]);
+    for (const row of rows) {
+      for (const rate of [row.input, row.output, row.cacheRead]) {
+        expect(row.quote, `${row.id} $${rate}`).toMatch(new RegExp(`\\$${String(rate).replace(".", "\\.")}(?:\\.0+|0*)(?![0-9.])`));
+      }
+      expect(row.effectiveFromQuote, row.id).toContain(row.id);
+      expect(decemberEvidence.sources, row.id).toContain(row.effectiveFromSource);
+    }
+    for (const url of decemberEvidence.sources as string[]) {
+      expect(decemberEvidence.pageNormalizedSha256[url], url).toMatch(/^[a-f0-9]{64}$/);
+    }
+  });
+
+  it.each(rows.map((row): [string, Row] => [row.id, row]))("%s has its published rates from the day it was released", (model, row) => {
+    const threshold = row.abovePromptTokens;
+    const base = threshold ?? 1_000_000;
+    expect(row.effectiveFrom).toMatch(/^2026-12-\d{2}$/);
+    expect(promptTierThreshold(model, reviewed)).toBe(threshold);
+    for (const day of [row.effectiveFrom, reviewed]) {
+      expect(price(model, { inputTokens: 1_000_000 }, base, day)).toBe(row.input);
+      expect(price(model, { outputTokens: 1_000_000 }, base, day)).toBe(row.output);
+      expect(price(model, { cacheReadTokens: 1_000_000 }, base, day)).toBe(row.cacheRead);
+      // OpenAI's shortest write lasts 30 minutes. A write no page prices is missing, not this table's default.
+      expect(price(model, { cacheWrite5mTokens: 1_000_000 }, base, day)).toBe(row.cacheWrite5m ?? row.cacheWrite30m);
+      expect(price(model, { cacheWrite1hTokens: 1_000_000 }, base, day)).toBe(row.cacheWrite1h);
+      if (threshold === undefined) continue;
+      expect(price(model, { inputTokens: 1_000_000 }, threshold + 1, day)).toBe(row.aboveInput);
+      expect(price(model, { outputTokens: 1_000_000 }, threshold + 1, day)).toBe(row.aboveOutput);
+      expect(price(model, { cacheReadTokens: 1_000_000 }, threshold + 1, day)).toBe(row.aboveCacheRead);
+      expect(price(model, { cacheWrite5mTokens: 1_000_000 }, threshold + 1, day)).toBe(row.aboveCacheWrite30m);
+      expect(price(model, { cacheWrite1hTokens: 1_000_000 }, threshold + 1, day)).toBeUndefined();
+    }
+    // No dated change: usage with no date is priced too (100K input tokens stay below any tier).
+    // A count of zero written tokens takes no price away.
+    expect(estimateTokenCostUsd(model, { inputTokens: 100_000, outputTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 })).toBeCloseTo(row.input / 10, 4);
+  });
+
+  it("gives no write rate where the provider publishes none", () => {
+    const published = Object.fromEntries(rows.map((row) => [row.id, [row.cacheWrite5m ?? row.cacheWrite30m, row.cacheWrite1h]]));
+    expect(published).toEqual({
+      "claude-opus-5-6": [5, 8], "claude-sonnet-5-6": [2.5, 4], "gpt-6.3-astra": [10, undefined], "gemini-helium": [undefined, undefined]
+    });
+    for (const row of rows.filter((entry) => entry.cacheWrite5m === undefined)) {
+      expect(row.cacheWriteQuote, row.id).toBeTruthy();
+      expect(decemberEvidence.sources, row.id).toContain(row.cacheWriteSource);
+    }
+  });
+
+  it.each([
+    ["claude-opus-5-6-20261221", "claude-opus-5-6"],
+    ["claude-sonnet-5-6-20261221", "claude-sonnet-5-6"],
+    ["claude-opus-5-6[1m]", "claude-opus-5-6"]
+  ])("%s is priced as %s", (model, id) => {
+    // The dates are synthetic: they exercise snapshot matching, not availability.
+    expect(findPricingRule(model)).toBeDefined();
+    expect(findPricingRule(model)).toBe(findPricingRule(id));
+  });
+
+  it.each([
+    ...(decemberEvidence.notPricedOnPurpose as { id: string }[]).map((row) => row.id),
+    "claude-opus-5-7", "claude-haiku-5-6", "gpt-6.3-sol", "gpt-6.3-astra-2026-12-11", "gemini-helium-preview", "gemini-helium-lite"
+  ])("%s, which this review gives no rate, stays unpriced", (model) => {
+    expect(findPricingRule(model)).toBeUndefined();
+  });
+});
 
 describe("2026-11-18 reviewed GPT-6.2 Astra, GPT-6.2 Sol and Gemini 4 Neon prices", () => {
   type Row = {
@@ -22,10 +107,6 @@ describe("2026-11-18 reviewed GPT-6.2 Astra, GPT-6.2 Sol and Gemini 4 Neon price
   // One million tokens of one component, with the request tier fixed by the given prompt.
   const price = (model: string, component: Partial<TokenUsage>, tierPromptTokens: number) =>
     estimateTokenCostsUsd(model, [{ inputTokens: 0, outputTokens: 0, ...component }], [tierPromptTokens], reviewed);
-
-  it("is the review date of the price table", () => {
-    expect(PRICING_TABLE_AS_OF).toBe(reviewed);
-  });
 
   it("records the three IDs once, each with the line that prices it, and hashes every page it cites", () => {
     expect(rows.map((row) => row.id)).toEqual(["gpt-6.2-astra", "gpt-6.2-sol", "gemini-4-neon"]);

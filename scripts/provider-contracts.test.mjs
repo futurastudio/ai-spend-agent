@@ -195,7 +195,7 @@ test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows
     .resources.find((entry) => entry.kind === "pricing");
   assert.equal(resource.url, "https://aistudio.google.com/docs/pricing.md");
   const genericMarkers = ["Output price (including thinking tokens)", "Context caching price", "Paid Tier, per 1M tokens in USD"];
-  for (const marker of [...genericMarkers, "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "## Gemini 3.8 Flash", "$7.50 starting January 1, 2027"]) {
+  for (const marker of [...genericMarkers, "gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "## Gemini 3.8 Flash", "$7.50 starting January 1, 2027"]) {
     assert.ok(resource.requiredMarkers.includes(marker), `missing required marker: ${marker}`);
   }
   // The page as read on 2026-12-27: its tables are HTML inside the Markdown, Gemini 4 leads without
@@ -212,12 +212,12 @@ test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows
   const note = "Every token the model processes is counted and billed, including thinking tokens and internal tool system instructions and function declarations when using grounding.";
   const longDecode = "autonomous multi-step agents, and long-decode generation up to 1M tokens.";
   const section = (name, id, about, remark, rows) => `## ${name} {#${id}}\n\n*[\`${id}\`](/docs/models/${id})*\n\n${about}\n\n> **Note:**\n>\n> ${remark}\n\n${rows}\n\n${padding}`;
-  const page = (flashOutputNextYear, { hydrogenOutput = "$7.50", cacheWrite = "1.25x" } = {}) => [
+  const page = (flashOutputNextYear, { heliumOutput = "$7.50", hydrogenOutput = "$7.50", cacheWrite = "1.25x" } = {}) => [
     "# Gemini Developer API pricing",
     `> **Warning:**\n>\n> Starting January 12, 2027, cache writes on all Gemini 4 models cost ${cacheWrite} your service tier's base input rate.`,
     section("Gemini Carbon", "gemini-4-carbon", longDecode, `Gemini Carbon is not available on the Free Tier. ${note}`, prices("Not available", "$4.00", "$20.00", "$0.20")),
     section("Gemini Neon", "gemini-4-neon", longDecode, `Gemini Neon is not available on the Free Tier. ${note}`, prices("Not available", "$3.00", "$15.00", "$0.15")),
-    section("Gemini Helium", "gemini-helium", "automatic video processing by default.", note, prices("Free of charge", "$1.50", "$7.50", "$0.075")),
+    section("Gemini Helium", "gemini-helium", "automatic video processing by default.", note, prices("Free of charge", "$1.50", heliumOutput, "$0.075")),
     section("Gemini Hydrogen", "gemini-4-hydrogen", longDecode, note, prices("Free of charge", "$1.50", hydrogenOutput, "$0.075")),
     "## Gemini 3.8 Flash {#gemini-3.8-flash}",
     table(
@@ -251,8 +251,8 @@ test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows
   assert.equal(observation.state, "stale_contract");
   assert.deepEqual(observation.missingMarkers, ["$7.50 starting January 1, 2027"]);
   assert.equal(observation.error, "reviewed semantic fingerprint changed");
-  // Gemini Helium prints Hydrogen's figures higher up, so a marker on the figures alone would watch Helium's.
-  for (const [label, change] of [["Hydrogen's own rate", { hydrogenOutput: "$9.00" }], ["the cache write rule of January 12, 2027", { cacheWrite: "1.5x" }]]) {
+  // Gemini Helium and Hydrogen print the same figures, so a marker on the figures alone would take either's for both.
+  for (const [label, change] of [["Helium's own rate", { heliumOutput: "$9.00" }], ["Hydrogen's own rate", { hydrogenOutput: "$9.00" }], ["the cache write rule of January 12, 2027", { cacheWrite: "1.5x" }]]) {
     const [moved] = await inspectRemoteContracts(fixture, async () => new Response(page("$7.50", change)));
     assert.equal(moved.missingMarkers.length, 1, label);
   }
@@ -357,8 +357,8 @@ test("every rate the Anthropic pricing page publishes for a priced model sits in
   // The standard table as published on 2026-12-27, in page order. A rate no window covers is
   // a real price change the checker would file as noise: Haiku 4.5 and Opus 4.5 were, until
   // 2026-11-06. Claude Opus 5.6 and Claude Sonnet 5.6 now lead their families at the rates of
-  // 5.5, which moved down to the additional models. The estimator has no rule for either, so the
-  // windows watch their rows and the contract's exclusions name them; no marker pins them.
+  // 5.5, which moved down to the additional models. The windows watch every figure of their rows,
+  // so no marker pins them.
   const rows = [
     "Claude Fable 5.2 for demanding reasoning and long-horizon agentic work $8 / MTok $40 / MTok $10 / MTok $16 / MTok $0.20 / MTok",
     "Claude Opus 5.6 for long-running agentic coding and knowledge work $4 / MTok $20 / MTok $5 / MTok $8 / MTok $0.20 / MTok",
@@ -399,9 +399,9 @@ test("every standard OpenAI rate on the pricing page sits inside a semantic wind
   const { requiredMarkers } = contracts.contracts.find((entry) => entry.id === "openai-platform")
     .resources.find((entry) => entry.url.endsWith("/api/docs/pricing.md"));
   // The two standard tables as published on 2026-12-27, in page order, with their long-context columns.
-  // GPT-6.3 Astra leads the first one at the rates of GPT-6.2 Astra. The estimator has no rule for it, so
-  // a window watches its row and the contract's units name it; no marker pins it. GPT-5, GPT-5 mini,
-  // GPT-5 nano, GPT-5 pro, o3 and o3-pro left the second table. No other rate changed since 2026-11-22.
+  // GPT-6.3 Astra leads the first one at the rates of GPT-6.2 Astra. A window watches every figure of its
+  // row, so no marker pins it. GPT-5, GPT-5 mini, GPT-5 nano, GPT-5 pro, o3 and o3-pro left the second
+  // table. No other rate changed since 2026-11-22.
   const longContext = [
     "| gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |",
     "| gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |",
