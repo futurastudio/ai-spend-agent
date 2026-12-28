@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtemp, mkdir, readFile, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   aggregateCalls,
@@ -4248,5 +4248,33 @@ describe("parseClaudeCodeTranscript on a streamed Claude Code message", () => {
     // The window is the final line's: the earlier lines' blocks still count.
     const straddle = parseClaudeCodeTranscript(streamed, "", Date.parse("2026-06-16T12:00:03.000Z"));
     expect(straddle.map((call) => call.activity?.toolCallCount)).toEqual([5]);
+  });
+});
+
+describe("the backwards reader for Codex rollouts", () => {
+  const STEP = 16 * 1024 * 1024;
+  const line = (entry: object): string => `${JSON.stringify(entry)}\n`;
+  const at = (second: number): string => new Date(Date.UTC(2026, 11, 20, 10, 0, second)).toISOString();
+  const message = (length: number): string => (
+    line({ timestamp: at(3), type: "event_msg", payload: { type: "agent_message", message: "y".repeat(length) } })
+  );
+  const total = { input_tokens: 1_000, cached_input_tokens: 0, output_tokens: 100, total_tokens: 1_100 };
+  const session = line({ timestamp: at(0), type: "session_meta", payload: { id: "s", timestamp: at(0), cwd: "/work/app" } }) +
+    line({ timestamp: at(1), type: "turn_context", payload: { cwd: "/work/app", model: "gpt-5.6" } }) +
+    line({ timestamp: at(2), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: total, last_token_usage: total } } });
+
+  it.each([
+    ["the first line is empty", `\n${session}`],
+    // The step then starts with the line break that ends the session's last line above.
+    ["a line break falls exactly on a step", session + message(STEP - 1 - message(0).length)]
+  ])("comes to an end when %s", async (_name, content) => {
+    if (content.length > STEP) expect(content[content.length - STEP]).toBe("\n");
+    const root = await mkdtemp(join(tmpdir(), "aibill-codex-backwards-"));
+    await writeFile(join(root, "rollout-2026-12-20T10-00-00-s.jsonl"), content, "utf8");
+    const { calls } = await loadLocalAgentFinancialUsage({
+      claudeProjectsDir: join(root, "none"), codexSessionsDir: root, geminiSessionsDir: join(root, "none")
+    });
+    await rm(root, { recursive: true });
+    expect(calls.map((call) => [call.usage.inputTokens, call.usage.outputTokens])).toEqual([[1_000, 100]]);
   });
 });

@@ -4639,7 +4639,8 @@ async function readCodexFinancialFile(file: string): Promise<CodexFinancialFileR
         }
         suffixPartsReverse = [];
         lineEnd = newline;
-        newline = current.lastIndexOf(0x0a, lineEnd - 1);
+        // Below 0 it would search from the end again, and never stop.
+        newline = lineEnd > 0 ? current.lastIndexOf(0x0a, lineEnd - 1) : -1;
       }
       if (!stoppedEarly) {
         const prefix = current.subarray(0, lineEnd);
