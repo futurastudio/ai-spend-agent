@@ -8,6 +8,12 @@ published (see its section).
 
 ## Unreleased
 
+- **A Codex session can no longer make every run hang.** Codex sessions are read
+  from the end, 16 MB at a time. When a line break was the very first byte of such a
+  step, or of the whole file, the reading never ended: the receipt and `glance`
+  printed nothing and kept a processor busy, and so did every run after that. It
+  mostly takes a session larger than 16 MB. Every version since 0.6.1 has this fault;
+  only `workspace push` reads these files another way.
 - **`workspace push` no longer stops over a sub-agent's early copy of a reply.**
   Claude Code opens a sub-agent's transcript with the parent reply that started
   it, and can write that copy before the reply is finished, with a placeholder as
@@ -41,8 +47,13 @@ published (see its section).
   keeps about a Claude Code transcript's tool use, it only keeps if every name in it
   is plainly a name. If one isn't, the next run reads that transcript again. Names
   from Codex sessions, and file names from both agents, lose known keys, and a web
-  address its sign-in, query and fragment, before they are kept or shown. What was
-  kept about the tool use of a deleted transcript is removed.
+  address its sign-in, query and fragment, before they are kept or shown.
+- **Deleting a transcript clears part of the cache.** The next run removes what was
+  kept about the tool use of a deleted Claude Code transcript. The rest stays, as
+  before, and so does all that was kept about a deleted Codex session: token counts,
+  times, model, project, the session's title, names of files it worked on, and for
+  Codex the tools it used. Deleting the folder `~/.aibill/cache` clears all of it, and
+  the next run builds it again.
 - **Node.js 24 no longer misses usage.** It also ends a line at U+2028 and U+2029,
   two rare characters that can stand inside pasted text. A reply on such a line was
   reported as unreadable and its tokens were not counted. Usage saved before the
@@ -51,10 +62,11 @@ published (see its section).
   session's last reply it took an older session's folder, or none. It then left out
   the project's MCP servers and skills and could call the context healthy, and
   `glance --project` dropped a running token test.
-- **A damaged `.git` folder above `~/.aibill` no longer turns the cache off.** The
+- **A leftover `.git` folder above `~/.aibill` no longer turns the cache off.** The
   cache asks Git whether a repository around it tracks it, and stays off when Git
-  can't say, so every run was a very first run. When Git finds no repository there,
-  that now counts as an answer.
+  can't say, so every run was a very first run. When Git finds no repository there
+  and the `.git` folder holds no index, nothing was ever tracked, and the cache works.
+  A damaged repository that has an index still keeps it off.
 - **New fields from OpenAI and Cursor no longer look like a fault.** In December
   OpenAI added a list price, the model and three more labels to its cost rows, and
   Cursor added totals to its team spend. The amounts stayed right, but
