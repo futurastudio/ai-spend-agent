@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -734,6 +734,74 @@ describe("A4b checkpointed streaming for oversized Codex rollouts", () => {
     expect(entry).not.toContain("MADEUPKEY");
     expect(final.codexInvocationFiles![0]!.contextSignal.fileReads.map((file) => file.name))
       .toEqual(["[REDACTED].txt", "v1"]);
+  });
+
+  it("forgets the last prompts of a half-read session once it is deleted, and nothing else", async () => {
+    const { home, cacheDirectory, codexDir } = await isolatedFixture();
+    const options = loaderOptions(home, codexDir, createProjectIndexAdapters({ cacheDirectory }), {
+      qualitativeScan: { ...policy, maxFileBytes: 1_024 }
+    });
+    const run = () => loadLocalAgentUsage(options);
+    const session = async (name: string, lines: number) => {
+      const filler = Array.from({ length: lines }, (_, index) => tokenCountLine(11 + (index % 40)));
+      await writeFile(join(codexDir, `rollout-${name}.jsonl`), [
+        sessionMetaLine("/private/tmp/aibill-prompts", {}, name),
+        turnContextLine(1),
+        userPromptLine(`the ${name} contract ends in spring`, 2),
+        ...filler
+      ].join("\n") + "\n", { mode: 0o600 });
+    };
+    const store = join(cacheDirectory, "project-index-v2");
+    const saved = async (folder: string) => (await Promise.all(
+      (await readdir(join(store, folder), { recursive: true, withFileTypes: true }))
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name)).sort()
+        .map(async (file) => `${file}\n${await readFile(file, "utf8")}`)
+    )).join("\n");
+    const savedAt = async (name: string, minutesAgo: number) => {
+      const time = new Date(Date.now() - minutesAgo * 60_000);
+      await utimes(join(store, "checkpoints", `${pathHashOf(join(codexDir, `rollout-${name}.jsonl`))}.json`), time, time);
+    };
+
+    // "short" is read to its end; the other two take more runs than this test has.
+    await session("short", 1);
+    await session("zyxwerk", 200);
+    await run();
+    await session("quarzburg", 200);
+    await run();
+    const history = await saved("entries");
+    expect(history).toContain(pathHashOf(join(codexDir, "rollout-short.jsonl")));
+    await savedAt("zyxwerk", 11);
+    await run();
+    expect(await saved("checkpoints")).toContain("the zyxwerk contract ends in spring");
+    expect(await saved("checkpoints")).toContain("the quarzburg contract ends in spring");
+
+    // A folder that is gone or can't be read may be back on the next run.
+    await rm(join(codexDir, "rollout-short.jsonl"));
+    await rm(join(codexDir, "rollout-zyxwerk.jsonl"));
+    await savedAt("zyxwerk", 11);
+    await rename(codexDir, `${codexDir}-away`);
+    await run();
+    expect(await saved("checkpoints")).toContain("zyxwerk");
+    await rename(`${codexDir}-away`, codexDir);
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const locked = join(codexDir, "2026");
+      await mkdir(locked, { mode: 0o000 });
+      await run();
+      await chmod(locked, 0o700);
+      expect(await saved("checkpoints")).toContain("zyxwerk");
+    }
+
+    // Another process may be saving at this moment.
+    await savedAt("zyxwerk", 9);
+    await run();
+    expect(await saved("checkpoints")).toContain("zyxwerk");
+
+    await savedAt("zyxwerk", 11);
+    await run();
+    expect(await saved("checkpoints")).not.toContain("zyxwerk");
+    expect(await saved("checkpoints")).toContain("the quarzburg contract ends in spring");
+    expect(await saved("entries")).toBe(history);
   });
 
   it("converges a rollout whose final line lacks a trailing newline (MAJOR-1)", async () => {

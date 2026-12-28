@@ -465,6 +465,23 @@ export function createProjectIndexAdapters(
           });
       }).catch(swallowMissingStore);
     },
+    keepOnlyStreamCheckpoints: async (agent, pathHashes) => withStoreRoot(false, async (storeRoot) => {
+      const directory = join(storeRoot, "checkpoints");
+      const justSaved = Date.now() - projectIndexGcGraceMs;
+      for (const name of await readdir(directory)) {
+        // Also what a killed run left of a save: "HASH.json.PID.ID.tmp".
+        const pathHash = /^([a-f0-9]{64})\.json/.exec(name)?.[1];
+        if (!pathHash || pathHashes.has(pathHash)) continue;
+        const target = join(directory, name);
+        const info = await lstat(target).catch(() => undefined);
+        if (!info?.isFile() || info.mtimeMs > justSaved) continue;
+        const found = await readCheckpointDocument(target).catch(() => undefined);
+        // Another agent's session, or a newer version's, isn't in this list.
+        if (found?.status === "future" ||
+            found?.status === "valid" && found.doc.agent !== agent) continue;
+        await unlink(target).catch(() => undefined);
+      }
+    }).catch(swallowMissingStore),
     collectGarbage: async (gcOptions = {}) =>
       withWriterLock(options, async (cacheDirectory) => {
         // Orphan sweep with a freshness grace window: an unretained entry is

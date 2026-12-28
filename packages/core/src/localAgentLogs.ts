@@ -515,7 +515,7 @@ export type LocalAgentStreamCheckpointRecord = {
   offset: number;
   /** Content proof over the up-to-64 KiB immediately before `offset`. */
   prefixProbe: { bytes: number; sha256: string };
-  /** Privacy-reduced Codex reducer state; raw paths and prompt text never appear. */
+  /** Privacy-reduced Codex reducer state: no raw paths, but the last prompts, sanitized. */
   reducerState: unknown;
   /** Invocation collector snapshot when evidence collection was requested. */
   collectorState?: unknown;
@@ -538,6 +538,14 @@ export type LocalAgentStreamCheckpointAdapter = {
   deleteStreamCheckpoint: (
     agent: LocalAgentFormatId,
     pathHash: string
+  ) => Promise<void>;
+  /**
+   * Forgets the checkpoint of every session that isn't among these: it was
+   * deleted or moved. One saved in the last minutes stays for now.
+   */
+  keepOnlyStreamCheckpoints?: (
+    agent: LocalAgentFormatId,
+    pathHashes: ReadonlySet<string>
   ) => Promise<void>;
 };
 
@@ -2282,6 +2290,15 @@ export async function loadLocalAgentUsageWithFormats(
     sourceScans.push(scan);
     const root = localAgentFormatRoot(descriptor, options, home);
     const discoveredFiles = await listFormatCandidateFiles(root, descriptor, scan, diagnostics);
+    // A checkpoint holds the last prompts of a session that isn't read to its
+    // end yet, so it goes when the session does. A folder that is missing or
+    // can't be read, as on a drive that isn't connected, says nothing about
+    // its sessions.
+    if (descriptor.id === "codex" && scan.directoryStatus === "readable") {
+      await options.streamCheckpoints?.keepOnlyStreamCheckpoints?.(
+        descriptor.id, new Set(discoveredFiles.map(transcriptPathHash))
+      ).catch(() => undefined);
+    }
     const files: BoundedQualitativeFile[] = qualitativePolicy
       ? await selectBoundedQualitativeFiles(
           discoveredFiles,

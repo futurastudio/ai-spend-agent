@@ -485,6 +485,41 @@ describe("projectIndexStore", () => {
     expect((await adapters.qualitative.read(qualitativeKey()))?.calls[0]?.model).toBe("keep");
   });
 
+  it("forgets the checkpoints of sessions that are gone, and what a killed save left of them", async () => {
+    const { adapters, cacheDirectory } = await isolatedStore();
+    await adapters.keepOnlyStreamCheckpoints!("codex", new Set());
+    expect(await readdir(cacheDirectory)).toEqual([]);
+
+    const [gone, justSaved, otherAgent, newerVersion] = ["b", "c", "d", "e"].map((letter) => letter.repeat(64));
+    const checkpoint = {
+      pin: { dev: 1, ino: 2, birthtimeMs: 3 },
+      parserVersion: localAgentQualitativeParserVersion,
+      collectInvocationEvidence: false,
+      sinceIso: null,
+      offset: 64,
+      prefixProbe: { bytes: 64, sha256: "c".repeat(64) },
+      reducerState: {}
+    };
+    for (const hash of [pathHash, gone!, justSaved!]) await adapters.writeStreamCheckpoint("codex", hash, checkpoint);
+    await adapters.writeStreamCheckpoint("claude-code", otherAgent!, checkpoint);
+    await adapters.qualitative.write(qualitativeKey({ pathHash: gone! }), callValue("history"));
+    const folder = join(cacheDirectory, "project-index-v2", "checkpoints");
+    await writeFile(join(folder, `${newerVersion}.json`), JSON.stringify({
+      kind: "aibill.project_index_checkpoint", schemaVersion: 3
+    }), { mode: 0o600 });
+    await writeFile(join(folder, `${gone}.json.1.killed.tmp`), "{", { mode: 0o600 });
+    const anHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    for (const name of await readdir(folder)) {
+      if (!name.startsWith(justSaved!)) await utimes(join(folder, name), anHourAgo, anHourAgo);
+    }
+
+    await adapters.keepOnlyStreamCheckpoints!("codex", new Set([pathHash]));
+    expect((await readdir(folder)).sort()).toEqual(
+      [pathHash, justSaved, otherAgent, newerVersion].map((hash) => `${hash}.json`)
+    );
+    expect((await adapters.qualitative.read(qualitativeKey({ pathHash: gone! })))?.calls[0]?.model).toBe("history");
+  });
+
   it("leaves the v1 qualitative index untouched", async () => {
     const { adapters, cacheDirectory } = await isolatedStore();
     const v1Path = join(cacheDirectory, "qualitative-index-v1.json");
