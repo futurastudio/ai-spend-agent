@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   inspectRemoteContracts,
   normalizeDocument,
+  normalizeOfficialDocument,
   providerContractStateFailures,
   readProviderContracts,
   renderProviderContractDoc,
@@ -128,7 +129,9 @@ test("financial-schema markers catch one added OpenAI Costs result field", async
   // result object outside the endpoint-list windows, as on the real page.
   const padding = "unchanged ".repeat(40);
   const costFields = ["object", "amount", "api_key_id", "api_source", "line_item", "project_id", "quantity", "quantity_unit", "user_id"];
-  const page = (fields, completionsMore = 22) => [
+  // Further down the page describes the Costs response a second time. Only there did it gain
+  // completion_window, list_amount, model, model_family and token_type, in December 2026.
+  const page = (fields, { completionsMore = 23, responseMore = 11 } = {}) => [
     "<nav><li>Completions GET /organization/usage/completions</li><li>Costs GET /organization/costs</li><li>Embeddings GET /organization/usage/embeddings</li></nav>",
     `<main>${padding}`,
     "<p>results: array of OrganizationUsageCompletionsResult or OrganizationUsageEmbeddingsResult or OrganizationUsageModerationsResult or 8 more. One of the following:</p>",
@@ -142,12 +145,21 @@ test("financial-schema markers catch one added OpenAI Costs result field", async
     "<p>amount: optional { currency, value }. currency: optional string Lowercase ISO-4217 currency. value: optional number The numeric value of the cost.</p>",
     ...fields.map((field) => `<p>${field}: documented field of the grouped costs result.</p>`),
     "<p>user_id: optional string or null. When group_by=user_id, this field provides the user ID of the grouped costs result.</p>",
+    padding,
+    "<h4>UsageCostsResponse object { end_time, object, results, start_time }</h4>",
+    `<p>end_time: integer. object: "bucket" (default: "bucket"). results: array of { amount, line_item, object, ${responseMore} more }. amount: { currency, value }.</p>`,
+    padding,
+    "<p>list_amount: optional object or null. Cost at the list prices in effect when the usage occurred, before discounts and incentives. Includes signed adjustments. Null for buckets before December 17, 2026 (UTC).</p>",
+    "<p>model: optional string or null. model_family: optional string or null. Billing reporting-family label when grouped by model_family.</p>",
+    "<p>token_type: optional string or null. The billed token category: input, output, input_cached, input_cache_write_30m, input_cache_write_12h, or total.</p>",
     "</main>"
   ].join("\n");
   const reviewed = normalizeDocument(page(costFields));
   const oneMoreField = normalizeDocument(page([...costFields, "region"]));
   assert.notEqual(semanticFingerprint(oneMoreField, resource.requiredMarkers), semanticFingerprint(reviewed, resource.requiredMarkers));
-  assert.notEqual(semanticFingerprint(normalizeDocument(page(costFields, 23)), resource.requiredMarkers), semanticFingerprint(reviewed, resource.requiredMarkers));
+  for (const oneMore of [{ completionsMore: 24 }, { responseMore: 12 }]) {
+    assert.notEqual(semanticFingerprint(normalizeDocument(page(costFields, oneMore)), resource.requiredMarkers), semanticFingerprint(reviewed, resource.requiredMarkers), JSON.stringify(oneMore));
+  }
   // The endpoint-list markers alone never see a new result field.
   assert.equal(semanticFingerprint(oneMoreField, endpointMarkers), semanticFingerprint(reviewed, endpointMarkers));
 
@@ -183,37 +195,36 @@ test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows
     .resources.find((entry) => entry.kind === "pricing");
   assert.equal(resource.url, "https://aistudio.google.com/docs/pricing.md");
   const genericMarkers = ["Output price (including thinking tokens)", "Context caching price", "Paid Tier, per 1M tokens in USD"];
-  for (const marker of [...genericMarkers, "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "Starting December 15, 2026, requests automatically route to", "$7.50 starting January 1, 2027"]) {
+  for (const marker of [...genericMarkers, "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "## Gemini 3.8 Flash", "$7.50 starting January 1, 2027"]) {
     assert.ok(resource.requiredMarkers.includes(marker), `missing required marker: ${marker}`);
   }
-  // The Markdown mirror lists newer Gemini 4 models first, as the real page does. Their rows
-  // are what the generic markers anchor on; the padding keeps Gemini 3.8 Flash outside their
-  // windows so a rate change on 3.8 Flash is still caught.
+  // The page as read on 2026-12-27: its tables are HTML inside the Markdown, Gemini 4 leads without
+  // its number, and Argon is gone. The Gemini 4 rows are what the generic markers anchor on; the
+  // padding keeps Gemini 3.8 Flash outside their windows so a rate change on 3.8 Flash is still caught.
   const padding = "unchanged ".repeat(60);
-  const table = (rows) => ["{% table %}", "* Feature", "* Free Tier", "* Paid Tier, per 1M tokens in USD", ...rows.flatMap((row) => ["---", ...row]), "{% /table %}"].join("\n");
-  const page = (flashOutputNextYear) => [
+  const table = (...rows) => `Standard <table><thead><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr></thead><tbody>${
+    rows.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const prices = (free, input, output, cached) => table(
+    ["Input price", free, input],
+    ["Output price (including thinking tokens)", free, output],
+    ["Context caching price", free, `${cached} Implicit caching only (explicit caching is not supported).`]
+  );
+  const note = "Every token the model processes is counted and billed, including thinking tokens and internal tool system instructions and function declarations when using grounding.";
+  const longDecode = "autonomous multi-step agents, and long-decode generation up to 1M tokens.";
+  const section = (name, id, about, remark, rows) => `## ${name} {#${id}}\n\n*[\`${id}\`](/docs/models/${id})*\n\n${about}\n\n> **Note:**\n>\n> ${remark}\n\n${rows}\n\n${padding}`;
+  const page = (flashOutputNextYear, { hydrogenOutput = "$7.50", cacheWrite = "1.25x" } = {}) => [
     "# Gemini Developer API pricing",
-    "## Gemini 4 Carbon  {% id=\"gemini-4-carbon\" %}",
-    "*[`gemini-4-carbon`](/docs/models/gemini-4-carbon)*",
-    table([
-      ["* Input price", "* Not available", "* $4.00"],
-      ["* Output price (including thinking tokens)", "* Not available", "* $20.00"],
-      ["* Context caching price", "* Not available", "* $0.20"]
-    ]),
-    "## Gemini 4 Neon  {% id=\"gemini-4-neon\" %}",
-    "*[`gemini-4-neon`](/docs/models/gemini-4-neon)*",
-    "## Gemini 4 Hydrogen  {% id=\"gemini-4-hydrogen\" %}",
-    "*[`gemini-4-hydrogen`](/docs/models/gemini-4-hydrogen)*",
-    "## Gemini 4 Argon  {% id=\"gemini-4-argon\" %}",
-    "*[`gemini-4-argon`](/docs/models/gemini-4-argon)*",
-    "Gemini 4 Argon is a deprecated Gemini 4 frontier reasoning model. Starting December 15, 2026, requests automatically route to Gemini 4 Carbon.",
-    padding,
-    "## Gemini 3.8 Flash  {% id=\"gemini-3.8-flash\" %}",
-    table([
-      ["* Input price", "* Free of charge", "* $0.75 through December 31, 2026.   \n  $1.50 starting January 1, 2027."],
-      ["* Output price (including thinking tokens)", "* Free of charge", `* $3.75 through December 31, 2026.   \n  ${flashOutputNextYear} starting January 1, 2027.`],
-      ["* Context caching price", "* Free of charge", "* $0.075 through December 31, 2026.   \n  $0.15 starting January 1, 2027."]
-    ]),
+    `> **Warning:**\n>\n> Starting January 12, 2027, cache writes on all Gemini 4 models cost ${cacheWrite} your service tier's base input rate.`,
+    section("Gemini Carbon", "gemini-4-carbon", longDecode, `Gemini Carbon is not available on the Free Tier. ${note}`, prices("Not available", "$4.00", "$20.00", "$0.20")),
+    section("Gemini Neon", "gemini-4-neon", longDecode, `Gemini Neon is not available on the Free Tier. ${note}`, prices("Not available", "$3.00", "$15.00", "$0.15")),
+    section("Gemini Helium", "gemini-helium", "automatic video processing by default.", note, prices("Free of charge", "$1.50", "$7.50", "$0.075")),
+    section("Gemini Hydrogen", "gemini-4-hydrogen", longDecode, note, prices("Free of charge", "$1.50", hydrogenOutput, "$0.075")),
+    "## Gemini 3.8 Flash {#gemini-3.8-flash}",
+    table(
+      ["Input price", "Free of charge", "$0.75 through December 31, 2026.   \n$1.50 starting January 1, 2027."],
+      ["Output price (including thinking tokens)", "Free of charge", `$3.75 through December 31, 2026.   \n${flashOutputNextYear} starting January 1, 2027.`],
+      ["Context caching price", "Free of charge", "$0.075 through December 31, 2026.   \n$0.15 starting January 1, 2027."]
+    ),
     padding
   ].join("\n");
   const reviewed = normalizeDocument(page("$7.50"));
@@ -240,6 +251,11 @@ test("Gemini pricing markers anchor on active Gemini 4 and Gemini 3.8 Flash rows
   assert.equal(observation.state, "stale_contract");
   assert.deepEqual(observation.missingMarkers, ["$7.50 starting January 1, 2027"]);
   assert.equal(observation.error, "reviewed semantic fingerprint changed");
+  // Gemini Helium prints Hydrogen's figures higher up, so a marker on the figures alone would watch Helium's.
+  for (const [label, change] of [["Hydrogen's own rate", { hydrogenOutput: "$9.00" }], ["the cache write rule of January 12, 2027", { cacheWrite: "1.5x" }]]) {
+    const [moved] = await inspectRemoteContracts(fixture, async () => new Response(page("$7.50", change)));
+    assert.equal(moved.missingMarkers.length, 1, label);
+  }
 });
 
 test("reference markers catch one added Anthropic result field, on the cost report and on Messages usage", async () => {
@@ -338,14 +354,15 @@ test("every rate the Anthropic pricing page publishes for a priced model sits in
   const contracts = await readProviderContracts();
   const { requiredMarkers } = contracts.contracts.find((entry) => entry.id === "anthropic-platform")
     .resources.find((entry) => entry.kind === "pricing");
-  // The standard table as published on 2026-11-18, in page order. A rate no window covers is
+  // The standard table as published on 2026-12-27, in page order. A rate no window covers is
   // a real price change the checker would file as noise: Haiku 4.5 and Opus 4.5 were, until
-  // 2026-11-06. Claude Fable 5.2 and Claude Mythos 5.2 joined the table on 2026-11-09 at their
-  // own rates, and Claude Fable 5.1 moved down to the additional models at the rates it had.
+  // 2026-11-06. Claude Opus 5.6 and Claude Sonnet 5.6 now lead their families at the rates of
+  // 5.5, which moved down to the additional models. The estimator has no rule for either, so the
+  // windows watch their rows and the contract's exclusions name them; no marker pins them.
   const rows = [
     "Claude Fable 5.2 for demanding reasoning and long-horizon agentic work $8 / MTok $40 / MTok $10 / MTok $16 / MTok $0.20 / MTok",
-    "Claude Opus 5.5 for long-running agentic coding and knowledge work $4 / MTok $20 / MTok $5 / MTok $8 / MTok $0.20 / MTok",
-    "Claude Sonnet 5.5 The best combination of speed and intelligence $2 / MTok $10 / MTok $2.50 / MTok $4 / MTok $0.10 / MTok",
+    "Claude Opus 5.6 for long-running agentic coding and knowledge work $4 / MTok $20 / MTok $5 / MTok $8 / MTok $0.20 / MTok",
+    "Claude Sonnet 5.6 The best combination of speed and intelligence $2 / MTok $10 / MTok $2.50 / MTok $4 / MTok $0.10 / MTok",
     "Claude Haiku 5.5 for high-volume, latency-sensitive tasks such as classification, extraction, and routing",
     "$0.10 / MTok for prompts up to 100,000 tokens $0.50 / MTok $0.125 / MTok $0.20 / MTok $0.01 / MTok",
     "$0.50 / MTok for prompts over 100,000 tokens $2.50 / MTok $0.625 / MTok $1 / MTok $0.05 / MTok",
@@ -355,6 +372,7 @@ test("every rate the Anthropic pricing page publishes for a priced model sits in
     "Claude Mythos 5.1 $10 / MTok $50 / MTok $12.50 / MTok $20 / MTok $0.25 / MTok",
     "Claude Fable 5 $10 / MTok $50 / MTok $12.50 / MTok $20 / MTok $1 / MTok",
     "Claude Mythos 5 $10 / MTok $50 / MTok $12.50 / MTok $20 / MTok $1 / MTok",
+    "Claude Opus 5.5 $4 / MTok $20 / MTok $5 / MTok $8 / MTok $0.20 / MTok",
     "Claude Opus 5 $5 / MTok $25 / MTok $6.25 / MTok $10 / MTok $0.50 / MTok",
     "Claude Opus 4.8 $5 / MTok $25 / MTok $6.25 / MTok $10 / MTok $0.50 / MTok",
     "Claude Opus 4.7 $5 / MTok $25 / MTok $6.25 / MTok $10 / MTok $0.50 / MTok",
@@ -362,6 +380,7 @@ test("every rate the Anthropic pricing page publishes for a priced model sits in
     "Claude Opus 4.5 $5 / MTok $25 / MTok $6.25 / MTok $10 / MTok $0.50 / MTok",
     "Claude Opus 4.1 $15 / MTok $75 / MTok $18.75 / MTok $30 / MTok $1.50 / MTok",
     "Claude Opus 4 $15 / MTok $75 / MTok $18.75 / MTok $30 / MTok $1.50 / MTok",
+    "Claude Sonnet 5.5 $2 / MTok $10 / MTok $2.50 / MTok $4 / MTok $0.10 / MTok",
     "Claude Sonnet 5 $2 / MTok $10 / MTok $2.50 / MTok $4 / MTok $0.20 / MTok",
     "Claude Sonnet 4.6 $3 / MTok $15 / MTok $3.75 / MTok $6 / MTok $0.30 / MTok",
     "Claude Sonnet 4.5 $3 / MTok $15 / MTok $3.75 / MTok $6 / MTok $0.30 / MTok",
@@ -379,15 +398,18 @@ test("every standard OpenAI rate on the pricing page sits inside a semantic wind
   const contracts = await readProviderContracts();
   const { requiredMarkers } = contracts.contracts.find((entry) => entry.id === "openai-platform")
     .resources.find((entry) => entry.url.endsWith("/api/docs/pricing.md"));
-  // The two standard tables as published on 2026-11-22, in page order, with their long-context columns.
-  // OpenAI added the two GPT-6.2 rows on 2026-11-17; the rest reads as it did on 2026-11-06.
+  // The two standard tables as published on 2026-12-27, in page order, with their long-context columns.
+  // GPT-6.3 Astra leads the first one at the rates of GPT-6.2 Astra. The estimator has no rule for it, so
+  // a window watches its row and the contract's units name it; no marker pins it. GPT-5, GPT-5 mini,
+  // GPT-5 nano, GPT-5 pro, o3 and o3-pro left the second table. No other rate changed since 2026-11-22.
   const longContext = [
-    "| gpt-6.2-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |",
+    "| gpt-6.3-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |",
     "| gpt-6.2-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |",
-    "| gpt-6-astra | $10.00 | $50.00 | $1.00 | $12.50 | $25.00 | $20.00 | $75.00 | $2.00 | $25.00 | $50.00 |",
-    "| gpt-6.1-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |",
     "| gpt-6.1-terra | $1.00 | $5.00 | $0.05 | $1.25 | $2.50 | $2.00 | $7.50 | $0.10 | $2.50 | $5.00 |",
     "| gpt-6-luna | $0.10 | $0.50 | $0.01 | $0.125 | $0.25 | $0.20 | $0.75 | $0.02 | $0.25 | $0.50 |",
+    "| gpt-6.2-astra | $8.00 | $40.00 | $0.40 | $10.00 | $20.00 | $16.00 | $60.00 | $0.80 | $20.00 | $40.00 |",
+    "| gpt-6-astra | $10.00 | $50.00 | $1.00 | $12.50 | $25.00 | $20.00 | $75.00 | $2.00 | $25.00 | $50.00 |",
+    "| gpt-6.1-sol | $2.00 | $10.00 | $0.10 | $2.50 | $5.00 | $4.00 | $15.00 | $0.20 | $5.00 | $10.00 |",
     "| gpt-6-sol | $2.00 | $10.00 | $0.20 | $2.50 | $5.00 | $4.00 | $15.00 | $0.40 | $5.00 | $10.00 |",
     "| gpt-5.6-sol | $5.00 | $30.00 | $0.50 | $6.25 | $12.50 | $10.00 | $45.00 | $1.00 | $12.50 | $25.00 |",
     "| gpt-5.6-terra | $2.00 | $12.00 | $0.20 | $2.50 | $5.00 | $4.00 | $18.00 | $0.40 | $5.00 | $10.00 |",
@@ -403,16 +425,10 @@ test("every standard OpenAI rate on the pricing page sits inside a semantic wind
     "| gpt-5.2 | $1.75 | $14.00 | $0.175 |",
     "| gpt-5.2-pro | $21.00 | $168.00 | - |",
     "| gpt-5.1 | $1.25 | $10.00 | $0.125 |",
-    "| gpt-5 | $1.25 | $10.00 | $0.125 |",
-    "| gpt-5-mini | $0.25 | $2.00 | $0.025 |",
-    "| gpt-5-nano | $0.05 | $0.40 | $0.005 |",
-    "| gpt-5-pro | $15.00 | $120.00 | - |",
     "| gpt-4.1 | $2.00 | $8.00 | $0.50 |",
     "| gpt-4.1-mini | $0.40 | $1.60 | $0.10 |",
     "| gpt-4o | $2.50 | $10.00 | $1.25 |",
-    "| gpt-4o-mini | $0.15 | $0.60 | $0.075 |",
-    "| o3-pro | $20.00 | $80.00 | - |",
-    "| o3 | $2.00 | $8.00 | $0.50 |"
+    "| gpt-4o-mini | $0.15 | $0.60 | $0.075 |"
   ];
   assertEveryFigureMovesTheFingerprint([
     "### Standard pricing data",
@@ -437,6 +453,69 @@ function assertEveryFigureMovesTheFingerprint(page, requiredMarkers) {
   }
   assert.ok(figures > 60, `the fixture lost its table: ${figures} figures`);
 }
+
+test("the sentences today's cost readings rest on are reviewed claims", async () => {
+  // A new pin that drops one of these loses the reason for a reading, not only a place on a page.
+  const { contracts } = await readProviderContracts();
+  const contract = (id) => contracts.find((entry) => entry.id === id);
+  for (const [id, end, markers] of [
+    // `amount` is the only money read from a Costs row; `list_amount` is a list price before discounts.
+    ["openai-platform", "/subresources/usage", ["The numeric value of the cost", "list_amount",
+      "Cost at the list prices in effect when the usage occurred, before discounts and incentives", "Null for buckets before December 17, 2026 (UTC)"]],
+    // The whole request, cached input included, decides whether the long-context rates apply.
+    ["openai-platform", "/api/docs/pricing.md", ["up to 272,000 input tokens, including cached input.", "Above 272,000 input tokens, Long rates apply to all input and output tokens"]],
+    // The newest cost day can still move.
+    ["anthropic-platform", "/manage-claude/usage-cost-api", ["within about 30 minutes", "time bucket only after it ends", "Cost data is daily", "most recent day can be incomplete"]],
+    ["anthropic-platform", "/cost_report/retrieve", ["Get Cost Report [legacy]", "has_more", "next_page", "report_page_too_large", "too_many_report_groups"]],
+    ["anthropic-platform", "/usage_report/retrieve_messages", ["Get Messages Usage Report [legacy]", "has_more", "next_page"]],
+    // The connector sends no dates, so spendCents covers the current billing cycle.
+    ["cursor-admin", "/teams/admin-api", ["When neither startDate nor endDate is passed, the response covers the current billing cycle", "On-demand spend in cents for the requested window (excludes included usage)"]]
+  ]) {
+    const { requiredMarkers } = contract(id).resources.find((entry) => entry.url.endsWith(end));
+    for (const marker of markers) assert.ok(requiredMarkers.includes(marker), `${end} lost: ${marker}`);
+  }
+  assert.match(contract("openai-platform").units, /never reads list_amount as cost/);
+  assert.match(contract("anthropic-platform").freshnessAndRevision, /the most recent day can be incomplete/);
+  assert.match(contract("cursor-admin").window, /because the connector sends no dates/);
+});
+
+test("only the last Log in link of a Claude documentation page may come and go", async () => {
+  const footer = "privacy policy responsible disclosure policy terms of service: commercial terms of service: consumer usage policy";
+  const markers = ["inclusive total", "final invoice"];
+  const body = `inclusive total and final invoice ${"unchanged ".repeat(40)}${footer}`;
+  const stateOf = async (url, returned, reviewed = body) => {
+    const contracts = { contracts: [{ id: "fixture", provider: "fixture", resources: [{
+      kind: "contract",
+      url,
+      requiredMarkers: markers,
+      semanticSha256: semanticFingerprint(reviewed, markers),
+      contentSha256: createHash("sha256").update(reviewed).digest("hex")
+    }] }] };
+    return (await inspectRemoteContracts(contracts, async () => new Response(returned)))[0].state;
+  };
+  const urls = (await readProviderContracts()).contracts.flatMap((contract) => contract.resources.map((resource) => resource.url));
+  const claudePages = urls.filter((url) => url.startsWith("https://platform.claude.com/docs/en/"));
+  assert.equal(claudePages.length, 7);
+  for (const url of claudePages) {
+    assert.equal(await stateOf(url, body), "current", url);
+    assert.equal(await stateOf(url, `${body} <a href="/login">Log in</a>`), "current", url);
+    for (const changed of [
+      `${body} log in log in`,
+      `${body} log in changes`,
+      `${body.replace("consumer", "business")} log in`,
+      `${body.replace("final invoice", "preliminary invoice")} log in`,
+      `${body.replace(footer, `changed rates ${footer}`)} log in`,
+      `${body.replace("unchanged", "log in")} log in`
+    ]) assert.equal(await stateOf(url, changed), "stale_contract", changed.slice(-60));
+    // Without the complete legal footer before it, the same two words are a change like any other.
+    const noFooter = body.replace(footer, "terms of service: commercial");
+    assert.equal(await stateOf(url, `${noFooter} log in`, noFooter), "stale_contract", url);
+  }
+  for (const url of urls.filter((entry) => !claudePages.includes(entry))) {
+    assert.equal(await stateOf(url, `${body} log in`), "stale_contract", url);
+    assert.equal(normalizeOfficialDocument(url, `${body} Log in`), `${body} log in`);
+  }
+});
 
 test("alert classes default from the resource kind and are rendered when declared", async () => {
   const contracts = await readProviderContracts();

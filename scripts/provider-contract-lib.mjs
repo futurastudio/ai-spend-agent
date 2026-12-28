@@ -210,7 +210,7 @@ export async function inspectRemoteContracts(contracts, fetcher = fetch, timeout
         });
         continue;
       }
-      const normalized = normalizeDocument(body);
+      const normalized = normalizeOfficialDocument(resource.url, body);
       const missingMarkers = resource.requiredMarkers.filter((marker) => !normalized.includes(normalizeDocument(marker)));
       const semanticSha256 = semanticFingerprint(normalized, resource.requiredMarkers);
       const contentSha256 = sha256(normalized);
@@ -264,6 +264,17 @@ export function normalizeDocument(value) {
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
+
+// Claude's documentation ends its pages with a "Log in" link on some reads and not on others: two reads
+// of one page eight minutes apart on 2026-12-27 differed by nothing else. Only there, and only after the
+// complete legal footer, the link is left out before a page is compared.
+const claudeDocs = "https://platform.claude.com/docs/en/";
+const claudeFooterWithLogin = "privacy policy responsible disclosure policy terms of service: commercial terms of service: consumer usage policy log in";
+
+export function normalizeOfficialDocument(url, body) {
+  const text = normalizeDocument(body);
+  return url.startsWith(claudeDocs) && text.endsWith(claudeFooterWithLogin) ? text.slice(0, -" log in".length) : text;
 }
 
 export function semanticFingerprint(normalizedDocument, markers) {

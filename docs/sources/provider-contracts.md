@@ -2,7 +2,7 @@
 
 # Provider financial contracts
 
-Contract schema v1; reviewed 2026-12-10.
+Contract schema v1; reviewed 2026-12-27.
 
 These contracts are the reviewed financial rulebook for each provider source. They do not imply that every declared surface is implemented, that a user's account was connected, or that an invoice reconciled. Implemented connector coverage is listed separately. Provider-reported cost, API-equivalent value, plan context, credits and final invoices remain separate.
 
@@ -11,7 +11,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 | OpenAI Platform organization usage and costs | `first_class` / `current` | `live_verified` | `provider_reported_accrued_cost` | OpenAI Costs export or invoice-detail export for the identical organization scope and period |
 | Anthropic Platform Usage and Cost Admin API | `first_class` / `current` | `live_verified` | `provider_reported_accrued_cost` | Claude Console cost export or invoice for the identical organization scope and period |
 | Claude Enterprise Analytics | `contract_only` / `current` | `untested` | `provider_reported_provisional_usage_credit_cost_not_seat_bill` | Organization cost report with an explicit ending_at at or before data_refreshed_at, reconciled separately from the matching Enterprise seat invoice/contract; finality remains provisional because there is no fixed monthly finalization date |
-| Gemini CLI and Google billing evidence | `experimental` / `current` | `fixture_verified` | `api_equivalent_value_until_billing_export` | Google Cloud Billing detailed or FOCUS export for the same project/billing account and period |
+| Gemini CLI and Google billing evidence | `experimental` / `current` | `fixture_verified` | `api_equivalent_value_until_billing_export` | Google Cloud Billing detailed export or FOCUS export (Preview) for the same project/billing account and period |
 | Cursor Admin API spending and usage events | `beta` / `current` | `fixture_verified` | `provider_reported_cost_beta` | Sum filtered usage-event chargedCents and reconcile to /teams/spend for the identical current cycle, then compare with invoice/export |
 | GitHub Copilot AI-credit billing | `beta` / `current` | `fixture_verified` | `provider_reported_net_cost_beta` | Organization or enterprise AI-credit report reconciled to the matching billing usage summary and invoice period |
 
@@ -23,7 +23,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - API/version: Current Organization API reference; endpoint paths are not date-versioned
 - Window: start_time inclusive and end_time exclusive for an explicitly reported Unix-second interval
 - Pagination/completeness: Cursor pagination through next_page while has_more is true; query scope must remain unchanged
-- Units: Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency. GPT-5.6 Sol's promotional pricing ($4 input, $0.40 cached input, $20 output) ended after November 30, 2026; on 2026-12-01 OpenAI published $5.00 input, $0.50 cached input and $30.00 output ($10.00 / $1.00 / $45.00 above 272K), matching the dated 2026-12-01 schedule
+- Units: Usage totals are inclusive input_tokens/output_tokens; modality and cache fields are breakdowns. Cost amount.value carries its currency and is the only Costs field read as money. Costs results also document list_amount (cost at list prices before discounts and incentives; null for buckets before 2026-12-17), model, model_family, token_type and completion_window; the connector accepts these fields and never reads list_amount as cost. GPT-5.6 Sol's promotional pricing ($4 input, $0.40 cached input, $20 output) ended after November 30, 2026; on 2026-12-01 OpenAI published $5.00 input, $0.50 cached input and $30.00 output ($10.00 / $1.00 / $45.00 above 272K), matching the dated 2026-12-01 schedule. gpt-6.3-astra is on the pricing page and has no rule in the local estimator: its tokens are counted and its local value stays missing; gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro left the standard table, and the estimator keeps their last published rates for older sessions
 - Currency/basis: Use the Costs API currency and amount; never derive billed money from Usage API tokens
 - Freshness/revisions: Treat API results as provider-reported accrued cost/usage for the requested interval; final invoice, credits, tax, discounts and later adjustments remain separate
 - Reconciliation: OpenAI Costs export or invoice-detail export for the identical organization scope and period
@@ -38,11 +38,11 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Prepaid credit application, tax, refunds, discounts and final cash settlement
   - Usage endpoints other than the connector's explicitly fetched surfaces
 - Official sources:
-  - [contract](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) — alert class `financial_schema`; semantic `649753f661a92d0d38c179ce88ff92fe4e2a61a60f978df16a6f7661f35d9bf9`; reviewed content `16f3e3f631f6b37e592cd7deb6f3f9338b7e26a9d6de767f34e193510e44d2db`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `4e750da582c41233c7e69256be44fc2ac0b3ab466268d90190ce5d36b4a02b0c`; reviewed content `3cd50c958c5d43fcfa5f0b59e1ff6cc17d7bdc11a518c6c0d67ba802542b4827`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `1c6ea5a41f10c476503d71283d8148014b822f77391ac9a71fde7ea0a7247d87`; reviewed content `d78758378a712a55e9235344e5219fb742be2cd70efb9d962b12772b4a4cb96a`
-  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `3a3189247a254789e291642b9d52d265daf582def6971dc10cea3a18bf831d22`; reviewed content `b7dea4338314fad47c590933ee02ac514489e6e8366c889bb43d2104195d337e`
-  - [pricing](https://developers.openai.com/api/docs/pricing.md) — semantic `3b6ed1dae8f253a048a98f8997d72fecac6852e0a6f6661eea0d3d0aeb5d25ba`; reviewed content `90d5979b2539148267bb47340e056adb0858482e013052fdbacd3f4c345ccbbf`
+  - [contract](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage) — alert class `financial_schema`; semantic `91daadbad3be3e35cf8d9a56b087e56eab607164dc30c947736ba899968061f6`; reviewed content `1c1fde99119f87006654b0f1d81c920180f874e4a96329af2634161070fb27c9`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-sol) — semantic `156e4bf3239b7ca141e98a532b94988b00caec98744ebe0b4f8b922fda0a3d1d`; reviewed content `eda06da3cc4840390b780baa4246a36d9c54e25b5450ac519662edfae9331da6`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra) — semantic `6d8b6645f35b5b334e7c2c63069f584584a42cee707a107a4edb0304a24ad381`; reviewed content `0b7b637de84abe841a4128981929293232c485135b9215117c62e2b215519273`
+  - [pricing](https://developers.openai.com/api/docs/models/gpt-5.6-luna) — semantic `4316a36462831f6c18478eeb181b9927c17ed6e9900a059e3eb5f88c79e87662`; reviewed content `48135c47d6bd4f74f12ba11673ddd8956ba96529dc80d0ae33c980d6729fe504`
+  - [pricing](https://developers.openai.com/api/docs/pricing.md) — semantic `5747ac8ad2e51b4cf1b91ca3afc0978314a24d19b27f79335c719010ba2262c6`; reviewed content `db4efe1e1e9a0e524462dfacafcf9f56d97d08a141396b738b4ec15ebe019d53`
 
 ## Anthropic Platform Usage and Cost Admin API
 
@@ -54,7 +54,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - Pagination/completeness: Follow has_more and next_page without changing the original query
 - Units: Usage separates uncached input, cache creation/read, output and server tools. Cost amount is a decimal string in fractional cents.
 - Currency/basis: USD fractional cents divided by 100 using decimal-safe arithmetic
-- Freshness/revisions: Usage/cost data normally appears within minutes; Claude Code analytics is daily with typically one-hour freshness. Exact invoice settlement and Priority Tier cost remain outside the Cost endpoint. Anthropic labels usage_report/messages and cost_report a legacy API that remains supported, with no published sunset; the beta Usage and Cost Analytics API (anthropic-beta: analytics-usage-cost-2026-08-24) is the recommended successor, reports six-decimal cent strings with list_amount, and refreshes within about 4 hours, up to 24
+- Freshness/revisions: Usage typically appears within about 30 minutes of a request and can take longer; a time bucket is returned only after it ends, and one that ended in the last 30 minutes or so can be incomplete. Cost is daily: a UTC day appears only after it ends, and the most recent day can be incomplete. Claude Code analytics is daily with typically one-hour freshness. Exact invoice settlement and Priority Tier cost remain outside the Cost endpoint. Anthropic labels usage_report/messages and cost_report a legacy API that remains supported, with no published sunset; the beta Usage and Cost Analytics API (anthropic-beta: analytics-usage-cost-2026-08-24) is the recommended successor, reports six-decimal cent strings with list_amount, and refreshes within about 4 hours, up to 24
 - Reconciliation: Claude Console cost export or invoice for the identical organization scope and period
 - Endpoints/evidence surfaces:
   - `GET /v1/organizations/usage_report/messages`
@@ -72,13 +72,15 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Bedrock, Vertex and Foundry activity not returned by the named endpoints
   - Claude Platform on AWS, which does not expose the named Usage and Cost APIs
   - Claude Models on Google Cloud (Anthropic managed), where only the usage endpoint is reachable and cost must come from the Analytics API or the Console
+  - A cost report that Anthropic refuses with HTTP 400 (report_page_too_large or too_many_report_groups) is a failed or partial read, never a complete total
+  - Claude Opus 5.6 and Claude Sonnet 5.6 are on the pricing page and have no rule in the local estimator: their tokens are counted and their local value stays missing, while Cost API money for them is read as usual
 - Official sources:
-  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) — semantic `d1ff3bbfcb7a02a98f4fe40398be1fcc4cb7bb39f30aa39f0769caf3f204724c`; reviewed content `6152e9ad998d71a8fc259dd5fed47efac71fbf3f9191dbbeaae0cbf5de385cfe`
-  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) — semantic `95cdaf9e0f840e1e989a4137957ce752407ea486ad81e6438d29990de2591acc`; reviewed content `5645225aa8f9bebc3014f59f6da894bc8022844b8659df1b7f0035cceee46006`
-  - [contract-cost-report](https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve) — semantic `632a942e875975b1e0ebd7f4eba0b03d00024851f101e25d3e4894ba3d85c887`; reviewed content `59c2428b2de050b9ad3ec70b0d8e0e1a4a600eb18dfe4aa1b7149e9fa94b706f`
-  - [contract-usage-messages](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages) — semantic `86995b4594f20ec93325a3eda2d07617a1b6ebc2c08eb0ee066fccc6fc92c48e`; reviewed content `367a1770b6b8d6f61758d6872317645ff364e92725acb5deeee7d27e29eaf7e9`
-  - [contract-claude-code](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code) — semantic `fc366cab48610ce997111fca4ce0b24c9859225aa5d599a954d993f03e8658cb`; reviewed content `887db3c9ae7d6806289b4a3ba40c11fdb6e6173547fc5e582959a38ee256d139`
-  - [pricing](https://platform.claude.com/docs/en/about-claude/pricing) — semantic `10b565a8f7f774f0b20b209f88a6f2d0ff9a1437c1681d6aabad5fc14c30488d`; reviewed content `75dfc291525fb142eb0c376f178c5e2bbfc65e4172884d9d770cc9e58a80937f`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) — semantic `779b9c488c86c4d19be63b08dabebb7db8ed9982551df7df7ac4829a58fe9743`; reviewed content `fa80de091e7e343c35acc22526b877eed99c1d39e5a605b1492de20f10c8a6ee`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) — semantic `95cdaf9e0f840e1e989a4137957ce752407ea486ad81e6438d29990de2591acc`; reviewed content `8a2018c248cfba271619aec37c48129aec2e6d0f4378a9a92f902080c008de2f`
+  - [contract-cost-report](https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve) — semantic `94691b342865b5ca57b194f80e65bf84059d46bed4da570ce22c60908d15a322`; reviewed content `987e0c2628da35792e3fa8a397e3c127be8517e0ed63656c6e0774fca28f8708`
+  - [contract-usage-messages](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages) — semantic `ca5e917b8d26832d734ff3c655fe2f8cdd1846cbee71c2848bad0fa13f7559b3`; reviewed content `115078d361995b31da2f86271501a997b003e5855bdbe9062e61ab2f05ab0d2f`
+  - [contract-claude-code](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code) — semantic `b4d7fc075861e7d97469082a3d5b6a3b63cfdcb399b5b845c3d2927c297c3bb7`; reviewed content `6fd0e69fa987de793b157acee72bc371cd38c00df04f54da436ce2e45a9ca835`
+  - [pricing](https://platform.claude.com/docs/en/about-claude/pricing) — semantic `87201630ece686759aef2dbb5e83a55d1fb9ea2cfbfe6578c8a729a39d94ecf9`; reviewed content `e66f9cedcc9d693b101349eb7b8155623dfbd2ac75a0c74924c7c1df38c430d6`
 
 ## Claude Enterprise Analytics
 
@@ -86,7 +88,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - Owner: `aibill-provider-contracts`
 - Authentication: The Enterprise primary owner creates a claude.ai key with read:analytics for Enterprise Analytics and the Usage and Cost Analytics API. A Console organization Admin API key cannot call Enterprise Analytics.
 - API/version: Claude Enterprise Analytics API current reference; under anthropic-version 2026-10-21 the per-user usage and cost reports rename actor.email to actor.email_address and the activity summaries response renames summaries to data
-- Window: Explicit ending_at at or before data_refreshed_at; data starts January 1, 2026. Organization cost queries start within the last 365 days and span at most 31 days. When ending_at is omitted it defaults to the earlier of the current time and 31 days after starting_at, and that range can run past data_refreshed_at
+- Window: Explicit ending_at at or before data_refreshed_at; data starts January 1, 2026. Organization cost queries start no more than 456 days before the current UTC day, as the API reference has it (the guide to the successor API says 365 days), and span at most 31 days. When ending_at is omitted it defaults to the earlier of the current time and 31 days after starting_at, and that range can run past data_refreshed_at
 - Pagination/completeness: Cursors are bound to the original filters, grouping and period; changing scope requires restarting from page one
 - Units: Analytics cost amounts are decimal fractional cents. Use the organization total for reported usage credits and per-user rows for attribution. An included product block can report zero activity. Deployments without Chat and Cowork unified omit its fields. An individual null field is unavailable, including distinct_skills_used_count when chat_metrics is filtered by project.
 - Currency/basis: Post-discount, pre-credit USD fractional cents for reported usage credits; not the contracted Enterprise seat invoice
@@ -110,7 +112,7 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Claude Code through Amazon Bedrock
   - Organizations with customer-managed encryption keys: lines_of_code and commit_count can be zero, pull_request_count can be under-counted, and skills started with a slash command are not counted
 - Official sources:
-  - [contract](https://platform.claude.com/docs/en/manage-claude/analytics-api) — semantic `dace4f9b62ddac47b7457b06ad0307291e8275a1460d50cde88678b86ab95c19`; reviewed content `4bed9e7eb163a2bd242f782c15886a02d46f18bceac8972eb15e4ace6c48037e`
+  - [contract](https://platform.claude.com/docs/en/manage-claude/analytics-api) — semantic `dace4f9b62ddac47b7457b06ad0307291e8275a1460d50cde88678b86ab95c19`; reviewed content `b0154fdaf0cdb0110066e1b3d384d25abd5fc87041fc3a8c97b60ea2973b5ef9`
 
 ## Gemini CLI and Google billing evidence
 
@@ -120,10 +122,10 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - API/version: Gemini CLI session format is officially evolving; record the observed CLI version per fixture
 - Window: Session timestamps for local evidence; explicit billing export usage period for cash
 - Pagination/completeness: Local sessions are bounded files; Cloud Billing export completeness is established by the chosen billing account, table and period
-- Units: Input, output, cached, thought, tool and total tokens where the session record supplies complete components; thought is priced as output only when the dated pricing contract supports it. gemini-2.5-pro is deprecated and was removed from the active pricing table after 2026-12-01 (requests route to Gemini 3.8 Flash and bill at Gemini 3.8 Flash rates); gemini-4-argon moved to $4/$20/$0.20 on 2026-12-01 and routes to gemini-4-carbon (same rates) starting 2026-12-15
+- Units: Input, output, cached, thought, tool and total tokens where the session record supplies complete components; thought is priced as output only when the dated pricing contract supports it. gemini-2.5-pro is deprecated and was removed from the active pricing table after 2026-12-01 (requests route to Gemini 3.8 Flash and bill at Gemini 3.8 Flash rates); gemini-4-argon moved to $4/$20/$0.20 on 2026-12-01, was announced to route to gemini-4-carbon (same rates) from 2026-12-15 and is no longer on the pricing page. gemini-helium ($1.50/$7.50/$0.075) is on the page and has no rule in the local estimator: its tokens are counted and its local value stays missing. From 2027-01-12 cache writes on all Gemini 4 models cost 1.25x the base input rate; Gemini CLI sessions give no cache-write count, so a local value cannot include that charge
 - Currency/basis: Local tokens are API-equivalent value only; Cloud Billing export currency establishes provider-reported money
 - Freshness/revisions: Unknown shapes, auth modes, project hashes and token components remain missing; billing export revisions follow Google Cloud Billing; the Gemini Developer API docs moved to aistudio.google.com in late October 2026 and the HTML page is a JavaScript shell, so the Markdown mirror is the monitored page
-- Reconciliation: Google Cloud Billing detailed or FOCUS export for the same project/billing account and period
+- Reconciliation: Google Cloud Billing detailed export or FOCUS export (Preview) for the same project/billing account and period
 - Endpoints/evidence surfaces:
   - `~/.gemini/tmp/<project_hash>/chats/**/*.json`
   - `~/.gemini/tmp/<project_hash>/chats/**/*.jsonl`
@@ -136,10 +138,11 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Opaque project hashes are not reversed or guessed
   - Free, subscription and pay-as-you-go auth modes are not inferred
   - Local session value is not a Google invoice
+  - Antigravity CLI sessions are not read: Gemini CLI says Antigravity CLI replaced it on 2026-06-18 for the unpaid tier and Google One users, and points to Antigravity for Gemini 4 Neon
 - Official sources:
   - [contract](https://geminicli.com/docs/cli/session-management/) — semantic `053af142b8dc4997dbabef687cf7ce941ad14140d68742f8ada0f31ba1e5f65b`; reviewed content `369df7f0253355ee9e02d6d67ca18877155753acb2659c0fd0a62cf81aada257`
-  - [pricing](https://aistudio.google.com/docs/pricing.md) — semantic `d4092cd71dc484934779e18450c5a57d2e767db0f91dab4d0f78dc6297a7f68b`; reviewed content `59967e500cb57b46279beefbe32827c539f9448ae12973978d68a8a78b9671f8`
-  - [reconciliation](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery) — semantic `e3b2895bda58878db2a9db2f5a3de62ab49f9af07399ef9c3591caa72680440e`; reviewed content `ea94bcbd8ce6edc437bc62ac337c09156b68f4ba51db700fb0b30f0c65293846`
+  - [pricing](https://aistudio.google.com/docs/pricing.md) — semantic `8be92994881e51f4cf2f879bc5b4554c0f27f15213390eecbfd3de06dcec6e85`; reviewed content `69abee9747e7f4659151c25b422a71e08a14f96c78ee05566d0e678c6733562b`
+  - [reconciliation](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery) — semantic `45686299b3ae43358f265f4964a204cd80762c1f55b7905ede31b1c1604922ef`; reviewed content `828d3efc6403e77e5c9a728bfc3fa299a2e70e0545f5267f1eb88daef8cbb5c3`
 
 ## Cursor Admin API spending and usage events
 
@@ -147,9 +150,9 @@ These contracts are the reviewed financial rulebook for each provider source. Th
 - Owner: `aibill-provider-contracts`
 - Authentication: Cursor team Admin API key via HTTP Basic authentication
 - API/version: Current Cursor Admin API reference; no date-version header
-- Window: Team spend is the current subscription cycle; filtered events use inclusive epoch-millisecond bounds and hourly aggregation
+- Window: Team spend is the current billing cycle, because the connector sends no dates. The endpoint also accepts startDate and endDate (UTC, end exclusive, at most 31 days), which the connector does not use; filtered events use inclusive epoch-millisecond bounds and hourly aggregation
 - Pagination/completeness: One-indexed page/pageSize; complete all reported pages and prove member/event coverage for the requested scope
-- Units: Use spendCents/overallSpendCents aggregates and chargedCents event details as provider fields; preserve model, kind, usage pool, Grok Build (Cursor) Token Rate context (API field cursorTokenFee), Max mode and token/cache splits without repricing. Paid plans in the X subscription include one weekly pool of usage for included models, shared across Grok and Grok Build; the two monthly pools, Included Models and Other Models, belong only to legacy plans (Hobby, Start, Pro, Pro+, Ultra and Teams Standard/Premium seats)
+- Units: Use spendCents/overallSpendCents aggregates and chargedCents event details as provider fields. The implemented connector emits only spendCents, the on-demand spend without included usage; overallSpendCents and includedSpendCents hold included usage, and period, limitedUsersCount and maxUserSpendCents are accepted and never read as money. For event details, preserve model, kind, usage pool, Grok Build (Cursor) Token Rate context (API field cursorTokenFee), Max mode and token/cache splits without repricing. Paid plans in the X subscription include one weekly pool of usage for included models, shared across Grok and Grok Build; the two monthly pools, Included Models and Other Models, belong only to legacy plans (Hobby, Start, Pro, Pro+, Ultra and Teams Standard/Premium seats)
 - Currency/basis: Provider cents divided by 100; the implemented spend aggregate remains estimated until a separate same-cycle dashboard/invoice check. Event-detail reconciliation is a separate target, and bases remain distinct: included usage (the weekly pool, or a legacy plan's Included Models and Other Models pools), additional usage (prepaid credit, or on-demand usage on legacy plans) and BYOK
 - Freshness/revisions: Polling guidance is hourly; incomplete pagination or event/aggregate residual remains partial/missing. Official Cursor Admin API and pricing docs moved from cursor.com/docs/* to docs.grok.com/build/agents-window/* via HTTP 308 while retaining /teams/spend, /teams/filtered-usage-events, spendCents, overallSpendCents, chargedCents and cursorTokenFee
 - Reconciliation: Sum filtered usage-event chargedCents and reconcile to /teams/spend for the identical current cycle, then compare with invoice/export
@@ -165,8 +168,8 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - A fixture-only connector is not live or invoice reconciliation
   - Subscription and seat fees (X subscription tiers Free, Plus, Premium, Super, Ultra; Teams per-seat Premium, Super or Ultra; Enterprise custom), legacy seat contracts, prepaid-credit purchases, tax, credits and final invoice adjustments
 - Official sources:
-  - [contract](https://docs.grok.com/build/agents-window/account/teams/admin-api) — semantic `0d9c452ac4736d0abcba52c72e6bab556531af8cb509d3bc80aa08c1bca1a591`; reviewed content `b644903625a3e94907957d89d060d30d9cf390e32033713762c37a28002da94e`
-  - [pricing](https://docs.grok.com/build/agents-window/models-and-pricing) — semantic `d88e776eb82bafcd5747a52a5ec9b0c42d4542bdf45b409ef7d3835e8a2f388e`; reviewed content `3c949333a10120ddd83e9610f7950354eeffe731e2c0ced82842e6e2b3b69134`
+  - [contract](https://docs.grok.com/build/agents-window/account/teams/admin-api) — semantic `ba8ffa9c8cffa73d5f2456da368c4aaa363db933b413d796faaa19ff16110c79`; reviewed content `cebcdb7963029041e6845abfa15fe0818517215e83d38e6bb0d1ff169105b3a1`
+  - [pricing](https://docs.grok.com/build/agents-window/models-and-pricing) — semantic `efc786f42788d9d80ee19b77410052c15b2f44bab121ed2a03acab44e0b11814`; reviewed content `3372118c05f037b9d04d34d17b1f39a41c38238ff6cfa3197abfc5da31f935d1`
 
 ## GitHub Copilot AI-credit billing
 
@@ -194,8 +197,8 @@ These contracts are the reviewed financial rulebook for each provider source. Th
   - Tax, contract true-ups, credits and invoice payment settlement
   - Included-credit pools are plan context: a Copilot access organization has none, so discountAmount can be zero from the first credit
 - Official sources:
-  - [contract](https://docs.github.com/en/rest/billing/usage) — semantic `ee63a9ac111a12141dc63dabcaa7312623f69a66b2b53b269cb40655abd72277`; reviewed content `bc5dfef61ce24038934834b7732c076e7494b7a4588f3de98b69ee0920ba9b54`
-  - [pricing](https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing) — semantic `14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af`; reviewed content `8cd20ccaaf89e9a43964b8beb127fcd57ca13eb27ae3ff06a808c30903a44b2e`
+  - [contract](https://docs.github.com/en/rest/billing/usage) — semantic `ee63a9ac111a12141dc63dabcaa7312623f69a66b2b53b269cb40655abd72277`; reviewed content `7e53cd8aa5c4539123dbe807ba702f0513f67ff5162f7cccd67d04b42e9003cb`
+  - [pricing](https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing) — semantic `14f47855c7926d2e38d31f306eb7285bc248cb1b5112bbe8b66428708f20c9af`; reviewed content `7dc7f5d5c7766703295fa860e65904a29670bd85f4a68e47a81231cd1ea9a535`
 
 ## Drift behavior
 
