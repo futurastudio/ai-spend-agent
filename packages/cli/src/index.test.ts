@@ -5489,6 +5489,17 @@ describe("minimal CLI vertical slice", () => {
     expect(report.exitCode).toBe(0);
     expect(markdown).toContain("Response drift: no unknown fields or pagination anomalies observed");
 
+    // The five fields OpenAI documented in December 2026, on every row.
+    const costsWithDocumentedFields = await fixture("openai-costs-live-keys.json");
+    for (const row of costsWithDocumentedFields.data.flatMap((bucket: { results: Array<Record<string, unknown>> }) => bucket.results)) {
+      Object.assign(row, { completion_window: null, list_amount: { value: 9, currency: "usd" }, model: "gpt-5", model_family: null, token_type: "input" });
+    }
+    const documented = await syncThenDoctor(costsWithDocumentedFields);
+
+    expect(documented.sync.stdout).toBe(healthy.sync.stdout);
+    expect(documented.openAi).toContain("validation coverage: live_verified");
+    expect(documented.openAi).toContain("last error: none recorded");
+
     const costsWithUndocumentedField = await fixture("openai-costs-live-keys.json");
     costsWithUndocumentedField.data[0].results[0].undocumented_dimension = "populated";
     const drifted = await syncThenDoctor(costsWithUndocumentedField);

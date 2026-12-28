@@ -51,6 +51,14 @@ published (see its section).
   cache asks Git whether a repository around it tracks it, and stays off when Git
   can't say, so every run was a very first run. When Git finds no repository there,
   that now counts as an answer.
+- **New fields from OpenAI and Cursor no longer look like a fault.** In December
+  OpenAI added a list price, the model and three more labels to its cost rows, and
+  Cursor added totals to its team spend. The amounts stayed right, but
+  `doctor --sources` showed the source as failed over an "unknown field". The tool
+  knows these fields now; what OpenAI charged stays the only figure it counts, never
+  the list price. An OpenAI cost row without a quantity, which OpenAI allows, no
+  longer marks the whole read as incomplete. An old message goes away with the next
+  `sync-provider`.
 
 ## 0.9.21 (2026-12-06)
 

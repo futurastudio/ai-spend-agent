@@ -1129,6 +1129,69 @@ describe("real provider connector implementations", () => {
     expect(drifted.records).toEqual(result.records);
   });
 
+  // OpenAI's Costs result as documented on 2026-12-27. Grouped by line item, as the
+  // request asks, `model` and `token_type` can hold a value; `completion_window` and
+  // `model_family` are null unless grouped by; `list_amount` is null before 2026-12-17.
+  const documentedCostsRow = (fields: Record<string, unknown> = {}) => ({
+    amount: { value: "1.25", currency: "usd" }, api_source: null, completion_window: null,
+    list_amount: { value: 1.5, currency: "usd" }, model: "gpt-5", model_family: null,
+    quantity: 336000, quantity_unit: "tokens", token_type: "input", user_id: null, ...fields
+  });
+
+  it("reads every documented OpenAI Costs field without drift, and only amount is money", async () => {
+    const secondLine = { line_item: "gpt-5, output", token_type: "output", list_amount: null };
+    const result = await syncOpenAiResultRows([documentedCostsRow(), documentedCostsRow(secondLine)], []);
+    // The same two rows without the five fields OpenAI added.
+    const added = { completion_window: undefined, list_amount: undefined, model: undefined, model_family: undefined, token_type: undefined };
+    const before = await syncOpenAiResultRows([documentedCostsRow(added), documentedCostsRow({ ...secondLine, ...added })], []);
+
+    expect(result.qa.responseDrift).toEqual([]);
+    expect(result.coverage).toBe("complete");
+    expect(result.records.map((record) => record.amountUsd)).toEqual([1.25, 1.25]);
+    expect(result.records).toEqual(before.records);
+
+    // A list price with no charge is not a cost, and a row without its charge is no complete read.
+    const uncharged = await syncOpenAiResultRows([documentedCostsRow({ amount: null })], []);
+    expect(uncharged.records).toEqual([]);
+    expect(uncharged.coverage).toBe("partial");
+  });
+
+  it.each([
+    ["completion_window", "2h", "unlabeled"],
+    ["model_family", "Family A", "Family B"],
+    ["model", "gpt-5", "gpt-5-2025-08-07"],
+    ["token_type", "input", "output"]
+  ])("fails closed when a populated %s splits one grouped OpenAI Costs row", async (field, one, other) => {
+    const result = await syncOpenAiResultRows([
+      documentedCostsRow({ [field]: one }),
+      documentedCostsRow({ [field]: other, amount: { value: "0.25", currency: "usd" } })
+    ], []);
+
+    expect(result.records).toEqual([]);
+    expect(result.coverage).toBe("partial");
+  });
+
+  it("still reports a field OpenAI does not document inside list_amount", async () => {
+    const result = await syncOpenAiResultRows([documentedCostsRow({ list_amount: { value: 1.5, currency: "usd", basis: "net" } })], []);
+
+    expect(result.qa.responseDrift).toEqual([{
+      label: "OpenAI costs API",
+      field: "data[0].results[0].list_amount.basis",
+      issue: "unknown field observed in provider response"
+    }]);
+  });
+
+  it("accepts the null quantity OpenAI documents and still refuses a negative one", async () => {
+    const withoutQuantity = await syncOpenAiResultRows([documentedCostsRow({ quantity: null, quantity_unit: null })], []);
+    expect(withoutQuantity.qa.responseDrift).toEqual([]);
+    expect(withoutQuantity.coverage).toBe("complete");
+    expect(withoutQuantity.records).toEqual([expect.objectContaining({ amountUsd: 1.25, quantity: undefined })]);
+
+    const negative = await syncOpenAiResultRows([documentedCostsRow({ quantity: -1 })], []);
+    expect(negative.qa.responseDrift).toEqual([expect.objectContaining({ field: "data[0].results[0].quantity" })]);
+    expect(negative.coverage).toBe("partial");
+  });
+
   // OpenAI documents input_cache_write_tokens as the cache-write total across
   // 30-minute and 12-hour retention (spec clarified 2026-10-19), with
   // input_cache_write_30m_tokens (absent or null on older rows) and
@@ -3102,6 +3165,37 @@ describe("real provider connector implementations", () => {
     // Cursor is spec-built, not live-verified: never labeled verified.
     expect(cursor.completeness).toBe("estimated");
     expect(cursor.records[0]).toMatchObject({ usageGranularity: "user_aggregate" });
+  });
+
+  it("accepts the window and summary fields Cursor documents with its optional dates, and still sends no dates", async () => {
+    const bodies: unknown[] = [];
+    const read = (summary: Record<string, unknown>, memberFields: Record<string, unknown> = {}) => fetchProviderUsageRecords({
+      provider: "cursor",
+      sourceId: "cursor-provider-api",
+      authReference: "env:CURSOR_ADMIN_KEY",
+      tokenResolver: () => fakeToken,
+      startTime: 1761955200,
+      accountId: "team-acme",
+      fetcher: async (_url, init) => {
+        bodies.push(JSON.parse(init?.body ?? "{}"));
+        const page = providerFixtureJson("cursor-spend-page-1.json") as { teamMemberSpend: Record<string, unknown>[] };
+        return { ok: true, status: 200, json: async () => ({ ...page, ...summary,
+          teamMemberSpend: page.teamMemberSpend.map((member) => ({ ...member, ...memberFields })) }) };
+      }
+    });
+    const period = { startDate: 1785542400000, endDate: 1788220800000 };
+    const documented = await read({ period, limitedUsersCount: 0, maxUserSpendCents: 2450.125487 }, { includedPercentUsed: 12.5 });
+
+    expect(documented.qa.responseDrift).toEqual([]);
+    expect(documented.coverage).toBe("complete");
+    // The team's highest member is a summary, never a third member or extra money.
+    expect(documented.records).toHaveLength(2);
+    expect(documented.records).toEqual((await read({})).records);
+    // A field nobody documented is still reported, at the top level and inside the window.
+    const unknown = await read({ period: { ...period, basis: "contract" }, surprise: 1 });
+    expect(unknown.qa.responseDrift.map((issue) => issue.field)).toEqual(["period.basis", "surprise"]);
+    // Without dates the response covers the current billing cycle, which is what the records say.
+    expect(bodies).toEqual([{ page: 1, pageSize: 100 }, { page: 1, pageSize: 100 }, { page: 1, pageSize: 100 }]);
   });
 
   it("keeps real adapter aggregate shapes out of call-level cut modeling", () => {
